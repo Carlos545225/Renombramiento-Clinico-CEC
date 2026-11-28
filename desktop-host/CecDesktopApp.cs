@@ -28,8 +28,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Carlos Eduardo Correa Baloco")]
 [assembly: AssemblyProduct("Renombramiento Clínico CEC")]
 [assembly: AssemblyCopyright("Copyright © Carlos Eduardo Correa Baloco")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace CecDesktopHost
 {
@@ -98,7 +98,7 @@ namespace CecDesktopHost
 
     internal static class Program
     {
-        public const string AppVersion = "1.0.1";
+        public const string AppVersion = "1.0.2";
         public const string GithubRepoSlug = "Carlos545225/Renombramiento-Clinico-CEC";
         public static volatile bool JustUpdated = false;
         private static string RuntimeBinDir;

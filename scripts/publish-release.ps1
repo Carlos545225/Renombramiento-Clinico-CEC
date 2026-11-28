@@ -133,7 +133,7 @@ if ($releaseObj -and $releaseObj.id) {
 
 $uploadBaseUrl = ($releaseObj.upload_url -replace "\{\?name,label\}$", "")
 
-function Upload-ReleaseAsset([string]$filePath, [string]$assetName, [string]$contentType) {
+function Publish-ReleaseAsset([string]$filePath, [string]$assetName, [string]$contentType) {
   if ($releaseObj.assets) {
     foreach ($existing in $releaseObj.assets) {
       if ($existing.name -eq $assetName) {
@@ -146,8 +146,8 @@ function Upload-ReleaseAsset([string]$filePath, [string]$assetName, [string]$con
   Invoke-RestMethod -Method Post -Uri $uploadUri -Headers $apiHeaders -ContentType $contentType -InFile $filePath | Out-Null
 }
 
-Upload-ReleaseAsset -filePath $exePath -assetName "Renombramiento-Clinico-CEC.exe" -contentType "application/vnd.microsoft.portable-executable"
-Upload-ReleaseAsset -filePath $manifestPath -assetName "version.json" -contentType "application/json"
+Publish-ReleaseAsset -filePath $exePath -assetName "Renombramiento-Clinico-CEC.exe" -contentType "application/vnd.microsoft.portable-executable"
+Publish-ReleaseAsset -filePath $manifestPath -assetName "version.json" -contentType "application/json"
 
 Write-Host ""
 Write-Host "============================================================================" -ForegroundColor Green

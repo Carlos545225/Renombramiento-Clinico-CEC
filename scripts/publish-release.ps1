@@ -51,7 +51,7 @@ if (Test-Path $tauriPath) {
   [System.IO.File]::WriteAllText($tauriPath, $tauriUpdated, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-# 3. Compilar y verificar el .exe autonomo (sincroniza tambien CecDesktopApp.cs y genera version.json)
+# 3. Compilar y verificar el .exe autonomo
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\build-exe.ps1"
 if ($LASTEXITCODE -ne 0) {
   throw "Fallo la generacion o autoprueba del ejecutable .exe."
@@ -84,45 +84,20 @@ if (Test-Path "$projectRoot\.git") {
     & git commit -m "chore(release): v$targetVer - $Notas"
   }
   & git push origin main
-}
-
-# 5. Obtener token autenticado desde GITHUB_TOKEN o Git Credential Manager de Windows (sin BOM)
-$ghToken = $env:GITHUB_TOKEN
-
-if ([string]::IsNullOrWhiteSpace($ghToken)) {
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = "git"
-  $psi.Arguments = "credential fill"
-  $psi.UseShellExecute = $false
-  $psi.RedirectStandardInput = $true
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.CreateNoWindow = $true
-
-  $proc = New-Object System.Diagnostics.Process
-  $proc.StartInfo = $psi
-  [void]$proc.Start()
-
-  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-  $writer = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, $utf8NoBom)
-  $writer.NewLine = "`n"
-  $writer.WriteLine("protocol=https")
-  $writer.WriteLine("host=github.com")
-  $writer.WriteLine("")
-  $writer.Flush()
-  $writer.Close()
-
-  $credOutput = $proc.StandardOutput.ReadToEnd()
-  $proc.WaitForExit()
-
-  $passLine = ($credOutput -split "`r?`n") | Where-Object { $_ -like "password=*" } | Select-Object -First 1
-  if ($passLine) {
-    $ghToken = ($passLine -replace "^password=", "").Trim()
+  if ($LASTEXITCODE -ne 0) {
+    throw "Fallo git push origin main."
   }
 }
 
+# 5. Pedir token de GitHub (o usar GITHUB_TOKEN si ya esta guardado en Windows)
+$ghToken = $env:GITHUB_TOKEN
 if ([string]::IsNullOrWhiteSpace($ghToken)) {
-  throw "No se encontraron credenciales de GitHub en Git Credential Manager ni en la variable GITHUB_TOKEN."
+  Write-Host ""
+  $ghToken = (Read-Host "Ponga su token de GitHub (ghp_... o github_pat_...) y pulse Enter").Trim()
+}
+
+if ([string]::IsNullOrWhiteSpace($ghToken)) {
+  throw "No se ingreso ningun token de GitHub."
 }
 
 $apiHeaders = @{

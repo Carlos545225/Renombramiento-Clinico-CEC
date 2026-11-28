@@ -103,7 +103,7 @@ $apiHeaders = @{
 
 $tagName = "v$targetVer"
 $releaseTitle = "Renombramiento Clínico CEC v$targetVer"
-$releaseBody = "$Notas`n`n---`n**Archivo ejecutable autónomo:** `Renombramiento-Clinico-CEC.exe` (`SHA-256: $sha256Hex`)"
+$releaseBody = "$Notas`n`n---`n**Archivo ejecutable autónomo:** ``Renombramiento-Clinico-CEC.exe`` (``SHA-256: $sha256Hex``)"
 
 # 6. Crear o actualizar el Release en GitHub
 $releaseObj = $null

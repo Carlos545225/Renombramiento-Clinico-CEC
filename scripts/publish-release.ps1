@@ -1,4 +1,4 @@
-﻿param(
+param(
   [string]$Version = "",
   [string]$Notas = "",
   [switch]$InitialRelease
@@ -101,9 +101,11 @@ $apiHeaders = @{
   "X-GitHub-Api-Version" = "2022-11-28"
 }
 
+$acentoI = [char]0x00ED
+$acentoO = [char]0x00F3
 $tagName = "v$targetVer"
-$releaseTitle = "Renombramiento Clínico CEC v$targetVer"
-$releaseBody = "$Notas`n`n---`n**Archivo ejecutable autónomo:** ``Renombramiento-Clinico-CEC.exe`` (``SHA-256: $sha256Hex``)"
+$releaseTitle = "Renombramiento Cl${acentoI}nico CEC v$targetVer"
+$releaseBody = "$Notas`n`n---`n**Archivo ejecutable aut${acentoO}nomo:** ``Renombramiento-Clinico-CEC.exe`` (``SHA-256: $sha256Hex``)"
 
 # 6. Crear o actualizar el Release en GitHub
 $releaseObj = $null

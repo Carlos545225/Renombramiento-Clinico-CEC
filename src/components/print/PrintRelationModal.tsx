@@ -12,6 +12,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Printer,
+  FileDown,
   Check,
   X,
   Minus,
@@ -54,6 +55,7 @@ interface PrintRelationModalProps {
   orientacionPreferida: OrientacionHojaImpresion;
   dobleCaraPreferida: boolean;
   estaImprimiendo: boolean;
+  estaGuardandoPdf?: boolean;
   onCambiarPreferenciasImpresion: (prefs: {
     impresora?: string;
     tipoHoja?: TipoHojaImpresion;
@@ -66,6 +68,11 @@ interface PrintRelationModalProps {
     orientacion: OrientacionHojaImpresion;
     dobleCara: boolean;
     copias: number;
+    limiteHojasPorCopia?: number;
+  }) => Promise<boolean>;
+  onGuardarPdf: (opciones: {
+    tipoHoja: TipoHojaImpresion;
+    orientacion: OrientacionHojaImpresion;
     limiteHojasPorCopia?: number;
   }) => Promise<boolean>;
 }
@@ -82,8 +89,10 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
   orientacionPreferida,
   dobleCaraPreferida,
   estaImprimiendo,
+  estaGuardandoPdf = false,
   onCambiarPreferenciasImpresion,
   onConfirmarImpresion,
+  onGuardarPdf,
 }) => {
   const [paso, setPaso] = useState<'PREGUNTA' | 'CONFIGURACION'>('PREGUNTA');
   const [impresoras, setImpresoras] = useState<string[]>([]);
@@ -99,6 +108,8 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
   const [limitarHojas, setLimitarHojas] = useState<boolean>(false);
   const [hojasMaximasPorCopia, setHojasMaximasPorCopia] = useState<number>(1);
   const [impresionExitosa, setImpresionExitosa] = useState<boolean>(false);
+  const [pdfGuardadoExitoso, setPdfGuardadoExitoso] = useState<boolean>(false);
+  const ocupadoAccion = estaImprimiendo || estaGuardandoPdf;
 
   const infoHojaActual =
     CATALOGO_HOJAS_IMPRESION[tipoHoja] || CATALOGO_HOJAS_IMPRESION.CARTA;
@@ -148,6 +159,7 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
       setCantidadCopias(1);
       setLimitarHojas(false);
       setImpresionExitosa(false);
+      setPdfGuardadoExitoso(false);
       void cargarListaImpresoras();
     }
   }, [abierto, modoDirecto]);
@@ -199,6 +211,29 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
     }
   };
 
+  const manejarGuardarComoPdf = async () => {
+    if (ocupadoAccion || items.length === 0) return;
+    onCambiarPreferenciasImpresion({
+      tipoHoja,
+      orientacion,
+      dobleCara,
+    });
+
+    const ok = await onGuardarPdf({
+      tipoHoja,
+      orientacion,
+      limiteHojasPorCopia: limitarHojas ? paginasEfectivasPorCopia : 0,
+    });
+
+    if (ok) {
+      setPdfGuardadoExitoso(true);
+      setTimeout(() => {
+        setPdfGuardadoExitoso(false);
+        onCerrar();
+      }, 950);
+    }
+  };
+
   return (
     <AnimatePresence>
       {abierto && (
@@ -209,7 +244,7 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => {
-              if (!estaImprimiendo) onCerrar();
+              if (!ocupadoAccion) onCerrar();
             }}
             className="fixed inset-0 bg-ink/30 dark:bg-black/60 backdrop-blur-[3px]"
           />
@@ -232,10 +267,10 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
                   </div>
                   <div className="space-y-1 min-w-0">
                     <h3 className="text-sm font-semibold text-ink dark:text-[#F2F0EA]">
-                      ¿Desea imprimir la relación?
+                      ¿Desea imprimir o guardar la relación?
                     </h3>
                     <p className="text-xs text-graphite dark:text-stone-400 leading-relaxed">
-                      Las facturas ya fueron enviadas correctamente. Puedes elegir la impresora, el tipo de hoja y la cantidad de copias ajustadas automáticamente.
+                      Las facturas ya fueron enviadas correctamente. Puedes imprimir la relación en papel o guardarla directamente como PDF con los espacios de firma.
                     </p>
                   </div>
                 </div>
@@ -253,18 +288,38 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={ocupadoAccion}
                     onClick={onCerrar}
-                    className="px-4 py-2.5 rounded-xl bg-alabaster dark:bg-carbon-950 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-800 font-semibold text-graphite dark:text-stone-300 transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-alabaster dark:bg-carbon-950 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-800 font-semibold text-graphite dark:text-stone-300 transition-colors disabled:opacity-40"
                   >
                     No
                   </button>
                   <button
                     type="button"
+                    disabled={ocupadoAccion || items.length === 0}
+                    onClick={() => void manejarGuardarComoPdf()}
+                    className="px-4 py-2.5 rounded-xl bg-alabaster dark:bg-carbon-850 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-700 text-ink dark:text-[#F2F0EA] font-semibold shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    {estaGuardandoPdf ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-forest-600" />
+                        <span>Guardando PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileDown className="w-3.5 h-3.5 text-forest-600 dark:text-forest-400" />
+                        <span>Guardar PDF</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ocupadoAccion}
                     onClick={manejarElegirSi}
-                    className="px-5 py-2.5 rounded-xl bg-forest-600 hover:bg-forest-700 text-white font-semibold shadow-sm transition-colors flex items-center gap-2"
+                    className="px-5 py-2.5 rounded-xl bg-forest-600 hover:bg-forest-700 text-white font-semibold shadow-sm transition-colors flex items-center gap-2 disabled:opacity-40"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Sí, imprimir</span>
@@ -568,47 +623,74 @@ export const PrintRelationModal: React.FC<PrintRelationModalProps> = ({
                     </span>
                   </div>
 
-                  {impresionExitosa && (
+                  {(impresionExitosa || pdfGuardadoExitoso) && (
                     <motion.div
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       className="rounded-xl bg-forest-600 text-white px-3.5 py-2.5 font-medium flex items-center gap-2"
                     >
                       <Check className="w-4 h-4" />
-                      <span>Enviado a la cola de impresión correctamente</span>
+                      <span>
+                        {pdfGuardadoExitoso
+                          ? 'Relación guardada en PDF correctamente'
+                          : 'Enviado a la cola de impresión correctamente'}
+                      </span>
                     </motion.div>
                   )}
                 </div>
 
-                <div className="px-6 py-4 border-t border-stonehair dark:border-carbon-800 bg-porcelain dark:bg-carbon-900 flex items-center justify-end gap-2">
+                <div className="px-6 py-4 border-t border-stonehair dark:border-carbon-800 bg-porcelain dark:bg-carbon-900 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    disabled={estaImprimiendo}
+                    disabled={ocupadoAccion}
                     onClick={onCerrar}
-                    className="px-4 py-2 rounded-xl text-graphite hover:bg-alabaster dark:hover:bg-carbon-850 font-medium"
+                    className="px-3.5 py-2 rounded-xl text-graphite hover:bg-alabaster dark:hover:bg-carbon-850 font-medium disabled:opacity-40"
                   >
                     Cancelar
                   </button>
-                  <button
-                    type="submit"
-                    disabled={!impresoraElegida || estaImprimiendo || items.length === 0}
-                    className="px-5 py-2 rounded-xl bg-ink dark:bg-[#F2F0EA] text-porcelain dark:text-carbon-950 font-semibold shadow-sm hover:opacity-90 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {estaImprimiendo ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Enviando a impresora...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>
-                          Imprimir ({totalHojasFisicas}{' '}
-                          {totalHojasFisicas === 1 ? 'hoja' : 'hojas'})
-                        </span>
-                      </>
-                    )}
-                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={ocupadoAccion || items.length === 0}
+                      onClick={() => void manejarGuardarComoPdf()}
+                      className="px-4 py-2 rounded-xl bg-alabaster dark:bg-carbon-850 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-700 text-ink dark:text-[#F2F0EA] font-semibold shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Guardar la relación en un archivo PDF sin imprimir en papel"
+                    >
+                      {estaGuardandoPdf ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-forest-600" />
+                          <span>Guardando PDF...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FileDown className="w-3.5 h-3.5 text-forest-600 dark:text-forest-400" />
+                          <span>Guardar PDF</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={!impresoraElegida || ocupadoAccion || items.length === 0}
+                      className="px-5 py-2 rounded-xl bg-ink dark:bg-[#F2F0EA] text-porcelain dark:text-carbon-950 font-semibold shadow-sm hover:opacity-90 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {estaImprimiendo ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Enviando a impresora...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>
+                            Imprimir ({totalHojasFisicas}{' '}
+                            {totalHojasFisicas === 1 ? 'hoja' : 'hojas'})
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}

@@ -28,8 +28,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Carlos Eduardo Correa Baloco")]
 [assembly: AssemblyProduct("Renombramiento Clínico CEC")]
 [assembly: AssemblyCopyright("Copyright © Carlos Eduardo Correa Baloco")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace CecDesktopHost
 {
@@ -98,7 +98,7 @@ namespace CecDesktopHost
 
     internal static class Program
     {
-        public const string AppVersion = "1.0.0";
+        public const string AppVersion = "1.0.1";
         public const string GithubRepoSlug = "Carlos545225/Renombramiento-Clinico-CEC";
         public static volatile bool JustUpdated = false;
         private static string RuntimeBinDir;
@@ -1129,6 +1129,25 @@ namespace CecDesktopHost
                     return;
                 }
 
+                if (url.EndsWith("/__cec_fs/list-folder-files") && method == "POST")
+                {
+                    var body = ParseJsonBody(bodyBytes);
+                    string folderPath = GetStr(body, "folderPath").Trim();
+                    var names = new List<string>();
+                    if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath))
+                    {
+                        names = Directory.GetFiles(folderPath)
+                            .Select(Path.GetFileName)
+                            .OrderBy(x => x, NaturalStringComparer.Instance)
+                            .ToList();
+                    }
+                    WriteJson(ns, 200, new Dictionary<string, object> {
+                        { "ok", true },
+                        { "files", names }
+                    });
+                    return;
+                }
+
                 if (url.EndsWith("/__cec_fs/write-pdx") && method == "POST")
                 {
                     var body = ParseJsonBody(bodyBytes);
@@ -1357,6 +1376,86 @@ namespace CecDesktopHost
                     WriteJson(ns, 200, new Dictionary<string, object> {
                         { "ok", true },
                         { "totalSheetsPrinted", sheetsPrinted }
+                    });
+                    return;
+                }
+
+                if (url.EndsWith("/__cec_fs/save-pdf-relation") && method == "POST")
+                {
+                    var body = ParseJsonBody(bodyBytes);
+                    string suggestedName = Path.GetFileName(GetStr(body, "suggestedFileName", "Relacion_Facturas_CEC.pdf").Trim());
+                    if (string.IsNullOrEmpty(suggestedName)) suggestedName = "Relacion_Facturas_CEC.pdf";
+                    if (!suggestedName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) suggestedName += ".pdf";
+
+                    string defaultDir = GetStr(body, "defaultDir").Trim();
+                    string rawPdfB64 = GetStr(body, "pdfBase64").Trim();
+                    if (string.IsNullOrEmpty(rawPdfB64))
+                    {
+                        WriteJson(ns, 400, new Dictionary<string, object> { { "ok", false }, { "error", "El contenido PDF está vacío." } });
+                        return;
+                    }
+
+                    string cleanB64 = rawPdfB64.Contains(",") ? rawPdfB64.Split(',')[1] : rawPdfB64;
+                    byte[] pdfBytes = Convert.FromBase64String(cleanB64);
+
+                    string chosenPath = null;
+                    Action showSaveAction = () =>
+                    {
+                        using (var sfd = new SaveFileDialog())
+                        {
+                            sfd.Title = "Guardar relación de facturas en PDF";
+                            sfd.Filter = "Documento PDF (*.pdf)|*.pdf";
+                            sfd.DefaultExt = "pdf";
+                            sfd.AddExtension = true;
+                            sfd.OverwritePrompt = true;
+                            sfd.FileName = suggestedName;
+                            if (!string.IsNullOrEmpty(defaultDir) && Directory.Exists(defaultDir))
+                            {
+                                sfd.InitialDirectory = defaultDir;
+                            }
+                            DialogResult dr = (_uiInvoker != null && !_uiInvoker.IsDisposed)
+                                ? sfd.ShowDialog(_uiInvoker)
+                                : sfd.ShowDialog();
+                            if (dr == DialogResult.OK && !string.IsNullOrWhiteSpace(sfd.FileName))
+                            {
+                                chosenPath = sfd.FileName;
+                            }
+                        }
+                    };
+
+                    if (_uiInvoker != null && _uiInvoker.InvokeRequired)
+                    {
+                        _uiInvoker.Invoke(showSaveAction);
+                    }
+                    else if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+                    {
+                        showSaveAction();
+                    }
+                    else
+                    {
+                        var staThread = new Thread(() => showSaveAction());
+                        staThread.SetApartmentState(ApartmentState.STA);
+                        staThread.Start();
+                        staThread.Join();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(chosenPath))
+                    {
+                        WriteJson(ns, 200, new Dictionary<string, object> {
+                            { "ok", true },
+                            { "cancelled", true }
+                        });
+                        return;
+                    }
+
+                    string parentDir = Path.GetDirectoryName(chosenPath);
+                    if (!string.IsNullOrEmpty(parentDir)) Directory.CreateDirectory(parentDir);
+                    File.WriteAllBytes(chosenPath, pdfBytes);
+
+                    WriteJson(ns, 200, new Dictionary<string, object> {
+                        { "ok", true },
+                        { "cancelled", false },
+                        { "savedPath", chosenPath }
                     });
                     return;
                 }
@@ -1726,6 +1825,7 @@ namespace CecDesktopHost
                         { "codigoFactura", codigoCarpeta },
                         { "nombreCarpeta", nombreCarpeta },
                         { "rutaCarpeta", dirActual },
+                        { "archivosEnCarpeta", archivos },
                         { "archivoPdfOriginal", archivoElegido ?? "" },
                         { "rutaPdfOriginal", rutaOrig },
                         { "nuevoNombrePdf", archivoElegido != null ? nuevoNombre : (hasXml ? planXml[0].Value : (pdxOrd.Count > 0 ? nombrePdxObj : (pdeOrd.Count > 0 ? nombrePdeObj : (crcOrd.Count > 0 ? nombreCrcObj : nombreOpfObj)))) },
@@ -1839,6 +1939,7 @@ namespace CecDesktopHost
                         { "codigoFactura", codigoExacto },
                         { "nombreCarpeta", nombreCarpeta },
                         { "rutaCarpeta", dirActual },
+                        { "archivosEnCarpeta", archivos },
                         { "archivoPdfOriginal", nombreArch },
                         { "rutaPdfOriginal", rutaOrig },
                         { "nuevoNombrePdf", nuevoNombre },
@@ -1890,6 +1991,7 @@ namespace CecDesktopHost
                         { "codigoFactura", kv.Key },
                         { "nombreCarpeta", nombreCarpeta },
                         { "rutaCarpeta", dirActual },
+                        { "archivosEnCarpeta", archivos },
                         { "archivoPdfOriginal", "" },
                         { "rutaPdfOriginal", "" },
                         { "nuevoNombrePdf", planXml[0].Value },
@@ -2141,11 +2243,13 @@ namespace CecDesktopHost
                         using (var brushMuted = new SolidBrush(Color.FromArgb(71, 85, 105)))
                         using (var penBorder = new Pen(Color.FromArgb(203, 213, 225), 0.8f))
                         using (var penStrong = new Pen(Color.FromArgb(22, 58, 44), 1.2f))
+                        using (var penSign = new Pen(Color.FromArgb(30, 41, 59), 1.0f))
                         using (var fontTitle = new Font("Segoe UI", 11.2f * scaleFactor, FontStyle.Bold))
                         using (var fontMeta = new Font("Segoe UI", 8.0f * scaleFactor, FontStyle.Regular))
                         using (var fontColHeader = new Font("Segoe UI", Math.Max(7.0f, 9.0f * finalScale), FontStyle.Bold))
                         using (var fontCell = new Font("Consolas", Math.Max(7.2f, 9.0f * finalScale), FontStyle.Regular))
                         using (var fontTotal = new Font("Segoe UI", Math.Max(7.2f, 8.5f * finalScale), FontStyle.Bold))
+                        using (var fontSign = new Font("Segoe UI", Math.Max(7.5f, 8.5f * scaleFactor), FontStyle.Bold))
                         using (var fontFooter = new Font("Segoe UI", 7.5f * scaleFactor, FontStyle.Regular))
                         using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                         using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
@@ -2178,8 +2282,9 @@ namespace CecDesktopHost
                             y += headerH;
 
                             float totBarH = 21f * scaleFactor;
+                            float sigAreaH = 62f * scaleFactor;
                             float footBarH = 18f * scaleFactor;
-                            float footerReserve = spec.ShowTotals ? (totBarH + footBarH + 8f) : (footBarH + 6f);
+                            float footerReserve = (spec.ShowTotals ? (totBarH + 8f * scaleFactor) : (6f * scaleFactor)) + sigAreaH + footBarH;
                             float availH = bottomLimit - y - footerReserve;
 
                             int maxRowsPage = 1;
@@ -2226,6 +2331,32 @@ namespace CecDesktopHost
                             }
 
                             float footerY = bottomLimit - footBarH;
+
+                            // Espacios inferiores de firma: Radicador (izquierda) y Empaquetador (derecha)
+                            float sigLineW = Math.Min(230f * scaleFactor, w * 0.36f);
+                            float sigLeftX = x0 + (w * 0.5f - sigLineW) * 0.5f;
+                            float sigRightX = x0 + w * 0.5f + (w * 0.5f - sigLineW) * 0.5f;
+                            float sigLineY = footerY - (22f * scaleFactor);
+                            float sigLblH = 16f * scaleFactor;
+
+                            g.DrawLine(penSign, sigLeftX, sigLineY, sigLeftX + sigLineW, sigLineY);
+                            g.DrawString(
+                                "FIRMA DEL RADICADOR",
+                                fontSign,
+                                brushInk,
+                                new RectangleF(sigLeftX - 10f, sigLineY + (3f * scaleFactor), sigLineW + 20f, sigLblH),
+                                sfCenter
+                            );
+
+                            g.DrawLine(penSign, sigRightX, sigLineY, sigRightX + sigLineW, sigLineY);
+                            g.DrawString(
+                                "FIRMA DEL EMPAQUETADOR",
+                                fontSign,
+                                brushInk,
+                                new RectangleF(sigRightX - 10f, sigLineY + (3f * scaleFactor), sigLineW + 20f, sigLblH),
+                                sfCenter
+                            );
+
                             string copyTxt = copies > 1 ? " · Copia " + copyNum + "/" + copies : "";
                             string orientLbl = useLandscape ? "Horizontal" : "Vertical";
                             g.DrawString("Facturación Clínica CEC · Hoja " + paperLabel + " (" + orientLbl + ")", fontFooter, brushMuted, new RectangleF(x0, footerY, w * 0.65f, footBarH), sfLeft);

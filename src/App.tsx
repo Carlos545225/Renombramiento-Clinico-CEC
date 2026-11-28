@@ -17,6 +17,7 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { SendFolderModal } from './components/send/SendFolderModal';
 import { PrintRelationModal } from './components/print/PrintRelationModal';
 import { UpdateModal } from './components/update/UpdateModal';
+import { FolderAuditModal } from './components/audit/FolderAuditModal';
 import { ProcessAlerts } from './components/ui/ProcessAlerts';
 import { useProcessAlerts } from './hooks/useProcessAlerts';
 import {
@@ -63,9 +64,15 @@ import {
   escanearFacturas,
   ejecutarRenombramiento,
   enviarCopiaCarpetaRevisada,
+  guardarRelacionComoPdf,
   guardarReporteExcelEnCarpetaPrincipal,
   imprimirRelacionEnImpresora,
+  refrescarArchivosEnCarpetas,
 } from './services/fileService';
+import {
+  auditarArchivosCarpetaFactura,
+  resumirAuditoriaLote,
+} from './services/auditService';
 
 function recalcularItemConReglas(
   item: ItemFactura,
@@ -81,6 +88,11 @@ function recalcularItemConReglas(
     opfActivo: boolean;
     unirConExistentePdx: boolean;
     fomagActivo: boolean;
+    listaNombresPdx?: string[];
+    listaNombresPde?: string[];
+    listaNombresCrc?: string[];
+    listaNombresOpf?: string[];
+    conservarOriginalesPdx?: boolean;
   }
 ): ItemFactura {
   const renombrarPdf = item.renombrarPdf !== false;
@@ -139,7 +151,7 @@ function recalcularItemConReglas(
     (!item.tieneOpfGenerado || opciones.unirConExistentePdx);
   const fomagPendiente = opciones.fomagActivo && !item.tieneFomag;
 
-  return {
+  const itemBaseActualizado: ItemFactura = {
     ...item,
     renombrarPdf,
     rutaPdfOriginal: tieneFactura
@@ -195,6 +207,20 @@ function recalcularItemConReglas(
         ? 'EXITOSO'
         : 'OMITIDO',
   };
+
+  return {
+    ...itemBaseActualizado,
+    novedadesAuditoria: auditarArchivosCarpetaFactura(itemBaseActualizado, {
+      nit: opciones.nit,
+      prefijo: opciones.prefijo,
+      listaNombresPdx: opciones.listaNombresPdx || [],
+      listaNombresPde: opciones.listaNombresPde || [],
+      listaNombresCrc: opciones.listaNombresCrc || [],
+      listaNombresOpf: opciones.listaNombresOpf || [],
+      conservarOriginalesPdx: Boolean(opciones.conservarOriginalesPdx),
+      fomagActivo: opciones.fomagActivo,
+    }),
+  };
 }
 
 export const App: React.FC = () => {
@@ -205,6 +231,7 @@ export const App: React.FC = () => {
   const [modalImprimirAbierto, setModalImprimirAbierto] = useState<boolean>(false);
   const [impresionModoDirecto, setImpresionModoDirecto] = useState<boolean>(false);
   const [estaImprimiendo, setEstaImprimiendo] = useState<boolean>(false);
+  const [estaGuardandoPdfRelacion, setEstaGuardandoPdfRelacion] = useState<boolean>(false);
   const [ultimaRutaEnviada, setUltimaRutaEnviada] = useState<string>('');
   const [versionApp, setVersionApp] = useState<string>(VERSION_ACTUAL_APP);
   const [infoActualizacion, setInfoActualizacion] =
@@ -213,6 +240,7 @@ export const App: React.FC = () => {
   const [verificandoUpdate, setVerificandoUpdate] = useState<boolean>(false);
   const [instalandoUpdate, setInstalandoUpdate] = useState<boolean>(false);
   const [errorUpdate, setErrorUpdate] = useState<string>('');
+  const [modalAuditoriaAbierto, setModalAuditoriaAbierto] = useState<boolean>(false);
   const [tabConsolidadoSettings, setTabConsolidadoSettings] =
     useState<TipoConsolidadoClinico>('PDX');
   const [tema, setTema] = useState<'light' | 'dark'>(config.tema || 'light');
@@ -405,6 +433,11 @@ export const App: React.FC = () => {
           opfActivo,
           unirConExistentePdx: Boolean(config.unirConExistentePdx),
           fomagActivo,
+          listaNombresPdx: config.listaNombresPdx,
+          listaNombresPde: config.listaNombresPde,
+          listaNombresCrc: config.listaNombresCrc,
+          listaNombresOpf: config.listaNombresOpf,
+          conservarOriginalesPdx: Boolean(config.conservarOriginalesPdx),
         })
       )
     );
@@ -412,6 +445,11 @@ export const App: React.FC = () => {
     prefijoActivo,
     config.nit,
     config.formatoMascara,
+    config.listaNombresPdx,
+    config.listaNombresPde,
+    config.listaNombresCrc,
+    config.listaNombresOpf,
+    config.conservarOriginalesPdx,
     xmlActivo,
     modoXml,
     pdxActivo,
@@ -441,6 +479,11 @@ export const App: React.FC = () => {
                 opfActivo,
                 unirConExistentePdx: Boolean(config.unirConExistentePdx),
                 fomagActivo,
+                listaNombresPdx: config.listaNombresPdx,
+                listaNombresPde: config.listaNombresPde,
+                listaNombresCrc: config.listaNombresCrc,
+                listaNombresOpf: config.listaNombresOpf,
+                conservarOriginalesPdx: Boolean(config.conservarOriginalesPdx),
               }
             )
           : item
@@ -468,6 +511,11 @@ export const App: React.FC = () => {
                 opfActivo,
                 unirConExistentePdx: Boolean(config.unirConExistentePdx),
                 fomagActivo,
+                listaNombresPdx: config.listaNombresPdx,
+                listaNombresPde: config.listaNombresPde,
+                listaNombresCrc: config.listaNombresCrc,
+                listaNombresOpf: config.listaNombresOpf,
+                conservarOriginalesPdx: Boolean(config.conservarOriginalesPdx),
               }
             )
           : item
@@ -559,6 +607,11 @@ export const App: React.FC = () => {
             opfActivo,
             unirConExistentePdx: Boolean(cfgEfectiva.unirConExistentePdx),
             fomagActivo,
+            listaNombresPdx: cfgEfectiva.listaNombresPdx,
+            listaNombresPde: cfgEfectiva.listaNombresPde,
+            listaNombresCrc: cfgEfectiva.listaNombresCrc,
+            listaNombresOpf: cfgEfectiva.listaNombresOpf,
+            conservarOriginalesPdx: Boolean(cfgEfectiva.conservarOriginalesPdx),
           }
         );
       });
@@ -1038,6 +1091,8 @@ export const App: React.FC = () => {
 
             return {
               ...f,
+              archivosEnCarpeta:
+                resultado.archivosActualesCarpeta || f.archivosEnCarpeta,
               archivoPdfOriginal: pdfFueRenombrado
                 ? item.nuevoNombrePdf
                 : f.archivoPdfOriginal,
@@ -1155,6 +1210,27 @@ export const App: React.FC = () => {
       setProgresoPorcentaje(Math.round(((i + 1) / pendientes.length) * 100));
     }
 
+    // Refrescar desde disco los archivos reales de cada carpeta y auditar archivos sueltos / estructura
+    const refrescadasDisco = await refrescarArchivosEnCarpetas(snapshotFacturas);
+    const opcionesAuditLote = {
+      nit: config.nit,
+      prefijo: prefijoActivo,
+      listaNombresPdx: config.listaNombresPdx || [],
+      listaNombresPde: config.listaNombresPde || [],
+      listaNombresCrc: config.listaNombresCrc || [],
+      listaNombresOpf: config.listaNombresOpf || [],
+      conservarOriginalesPdx: Boolean(config.conservarOriginalesPdx),
+      fomagActivo,
+    };
+    snapshotFacturas = refrescadasDisco.map((f) => ({
+      ...f,
+      novedadesAuditoria: auditarArchivosCarpetaFactura(f, opcionesAuditLote),
+    }));
+    setFacturas(snapshotFacturas);
+
+    const resumenAuditoria = resumirAuditoriaLote(snapshotFacturas);
+    const cantCarpetasSueltos = resumenAuditoria.carpetasConNovedades.length;
+
     const resumenFinalPartes = [
       `${procesadasOk} carpetas procesadas`,
       procesadasPdf > 0 ? `${procesadasPdf} PDF factura` : null,
@@ -1164,25 +1240,38 @@ export const App: React.FC = () => {
       procesadasCrc > 0 ? `${procesadasCrc} CRC` : null,
       procesadasOpf > 0 ? `${procesadasOpf} OPF` : null,
       procesadasFomag > 0 ? `${procesadasFomag} LDP` : null,
+      cantCarpetasSueltos === 0
+        ? 'Estructura OK (sin archivos sueltos)'
+        : `${cantCarpetasSueltos} carpeta(s) con archivos sueltos/pendientes`,
     ]
       .filter(Boolean)
       .join(' · ');
 
-    agregarLog('SUCCESS', resumenFinalPartes);
+    agregarLog(cantCarpetasSueltos > 0 ? 'WARNING' : 'SUCCESS', resumenFinalPartes);
 
-    if (erroresCount === 0) {
+    if (cantCarpetasSueltos > 0) {
+      setModalAuditoriaAbierto(true);
+    }
+
+    if (erroresCount === 0 && cantCarpetasSueltos === 0) {
       emitirAlerta({
         id: 'proceso-renombrado',
         tipo: 'SUCCESS',
-        titulo: 'Proceso finalizado con éxito',
+        titulo: 'Proceso y verificación finalizados con éxito',
         descripcion: resumenFinalPartes,
       });
-    } else if (procesadasOk > 0) {
+    } else if (procesadasOk > 0 || cantCarpetasSueltos > 0) {
       emitirAlerta({
         id: 'proceso-renombrado',
         tipo: 'WARNING',
-        titulo: 'Proceso finalizado con novedades',
-        descripcion: `${resumenFinalPartes} · ${erroresCount} con error.`,
+        titulo:
+          cantCarpetasSueltos > 0
+            ? `Atención: ${resumenAuditoria.totalArchivosConNovedad} archivo(s) sueltos o sin estructura`
+            : 'Proceso finalizado con novedades',
+        descripcion:
+          erroresCount > 0
+            ? `${resumenFinalPartes} · ${erroresCount} con error.`
+            : resumenFinalPartes,
       });
     } else {
       emitirAlerta({
@@ -1412,7 +1501,94 @@ export const App: React.FC = () => {
     }
   };
 
+  const manejarGuardarPdfRelacion = async (opciones: {
+    tipoHoja: TipoHojaImpresion;
+    orientacion: OrientacionHojaImpresion;
+    limiteHojasPorCopia?: number;
+  }): Promise<boolean> => {
+    const etiquetaHoja =
+      CATALOGO_HOJAS_IMPRESION[opciones.tipoHoja]?.etiqueta || 'Carta';
+    setEstaGuardandoPdfRelacion(true);
+
+    try {
+      const res = await guardarRelacionComoPdf({
+        tipoHoja: opciones.tipoHoja,
+        orientacion: opciones.orientacion,
+        limiteHojasPorCopia: opciones.limiteHojasPorCopia,
+        rutaCarpetaPrincipal: rutaActual,
+        rutaDestinoEnviada: ultimaRutaEnviada,
+        nit: config.nit,
+        items: facturas,
+      });
+
+      if (res.cancelado) {
+        return false;
+      }
+
+      if (!res.exitoso) {
+        agregarLog('ERROR', 'Error al guardar relación en PDF', res.mensaje);
+        emitirAlerta({
+          id: 'proceso-pdf-relacion',
+          tipo: 'ERROR',
+          titulo: 'No se pudo guardar el PDF de la relación',
+          descripcion: res.mensaje || 'Verifique los permisos de la carpeta elegida.',
+        });
+        return false;
+      }
+
+      agregarLog(
+        'SUCCESS',
+        `Relación guardada en PDF (${res.totalPaginas || 1} pág. ${etiquetaHoja}): ${res.rutaGuardada}`
+      );
+      emitirAlerta({
+        id: 'proceso-pdf-relacion',
+        tipo: 'SUCCESS',
+        titulo: 'Relación guardada en PDF',
+        descripcion: res.rutaGuardada || `Formato ${etiquetaHoja}`,
+      });
+      return true;
+    } catch (err) {
+      const detalle = err instanceof Error ? err.message : String(err);
+      agregarLog('ERROR', 'Fallo al generar PDF de la relación', detalle);
+      emitirAlerta({
+        id: 'proceso-pdf-relacion',
+        tipo: 'ERROR',
+        titulo: 'Error al guardar PDF de la relación',
+        descripcion: detalle,
+      });
+      return false;
+    } finally {
+      setEstaGuardandoPdfRelacion(false);
+    }
+  };
+
   const resumen = useMemo(() => calcularResumenSesion(facturas), [facturas]);
+  const resumenAuditoriaActual = useMemo(
+    () => resumirAuditoriaLote(facturas),
+    [facturas]
+  );
+
+  const manejarAbrirAuditoriaManual = async () => {
+    if (facturas.length === 0) return;
+    const refrescadas = await refrescarArchivosEnCarpetas(facturas);
+    const opcionesAudit = {
+      nit: config.nit,
+      prefijo: prefijoActivo,
+      listaNombresPdx: config.listaNombresPdx || [],
+      listaNombresPde: config.listaNombresPde || [],
+      listaNombresCrc: config.listaNombresCrc || [],
+      listaNombresOpf: config.listaNombresOpf || [],
+      conservarOriginalesPdx: Boolean(config.conservarOriginalesPdx),
+      fomagActivo,
+    };
+    setFacturas(
+      refrescadas.map((f) => ({
+        ...f,
+        novedadesAuditoria: auditarArchivosCarpetaFactura(f, opcionesAudit),
+      }))
+    );
+    setModalAuditoriaAbierto(true);
+  };
 
   const facturasVisibles = useMemo(() => {
     return facturas.filter((item) => {
@@ -1421,6 +1597,12 @@ export const App: React.FC = () => {
         filtroTabla === 'EXITOSAS' &&
         item.estado !== 'EXITOSO' &&
         item.estado !== 'OMITIDO'
+      ) {
+        return false;
+      }
+      if (
+        filtroTabla === 'OBSERVACIONES' &&
+        (item.novedadesAuditoria?.length || 0) === 0
       ) {
         return false;
       }
@@ -1434,7 +1616,10 @@ export const App: React.FC = () => {
           item.nombrePdxObjetivo.toLowerCase().includes(q) ||
           item.nombrePdeObjetivo.toLowerCase().includes(q) ||
           (item.nombreCrcObjetivo || '').toLowerCase().includes(q) ||
-          (item.nombreOpfObjetivo || '').toLowerCase().includes(q)
+          (item.nombreOpfObjetivo || '').toLowerCase().includes(q) ||
+          (item.novedadesAuditoria || []).some((n) =>
+            n.archivo.toLowerCase().includes(q)
+          )
         );
       }
       return true;
@@ -1522,6 +1707,8 @@ export const App: React.FC = () => {
               onCambiarFiltro={setFiltroTabla}
               busqueda={busquedaFactura}
               onCambiarBusqueda={setBusquedaFactura}
+              totalConObservaciones={resumenAuditoriaActual.carpetasConNovedades.length}
+              onAbrirAuditoria={() => void manejarAbrirAuditoriaManual()}
             />
           </section>
         </div>
@@ -1582,8 +1769,10 @@ export const App: React.FC = () => {
         orientacionPreferida={config.orientacionPreferida || 'AUTO'}
         dobleCaraPreferida={Boolean(config.dobleCaraPreferida)}
         estaImprimiendo={estaImprimiendo}
+        estaGuardandoPdf={estaGuardandoPdfRelacion}
         onCambiarPreferenciasImpresion={manejarCambiarPreferenciasImpresion}
         onConfirmarImpresion={manejarConfirmarImpresionRelacion}
+        onGuardarPdf={manejarGuardarPdfRelacion}
       />
 
       <UpdateModal
@@ -1593,6 +1782,15 @@ export const App: React.FC = () => {
         errorActualizacion={errorUpdate}
         onCerrar={() => setModalUpdateAbierto(false)}
         onConfirmarActualizar={manejarConfirmarActualizacion}
+      />
+
+      <FolderAuditModal
+        abierto={modalAuditoriaAbierto}
+        totalRevisadas={resumenAuditoriaActual.totalCarpetasRevisadas}
+        carpetasConNovedades={resumenAuditoriaActual.carpetasConNovedades}
+        nitActual={config.nit}
+        onCerrar={() => setModalAuditoriaAbierto(false)}
+        onFiltrarObservaciones={() => setFiltroTabla('OBSERVACIONES')}
       />
 
       <ProcessAlerts alertas={alertas} onCerrar={cerrarAlerta} />

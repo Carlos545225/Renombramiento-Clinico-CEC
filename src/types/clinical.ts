@@ -111,11 +111,25 @@ export interface ParametrosConfiguracion {
   actualizadoEn?: number;
 }
 
+export interface NovedadArchivoCarpeta {
+  archivo: string;
+  tipo:
+    | 'SUELTO_ESTRUCTURA'
+    | 'PENDIENTE_PARAMETRIZACION'
+    | 'FACTURA_SIN_RENOMBRAR'
+    | 'FALTA_LDP';
+  detalle: string;
+}
+
 export interface ItemFactura {
   id: string;
   codigoFactura: string;
   nombreCarpeta: string;
   rutaCarpeta: string;
+  /** Lista real de archivos presentes en la carpeta en disco (para auditoría de sueltos y estructura) */
+  archivosEnCarpeta?: string[];
+  /** Novedades detectadas: archivos sueltos, pendientes por parametrización o sin estructura SIGLA_[NIT_]FACTURA */
+  novedadesAuditoria?: NovedadArchivoCarpeta[];
 
   archivoPdfOriginal: string;
   rutaPdfOriginal: string;
@@ -184,7 +198,7 @@ export interface RegistroLog {
   detalle?: string;
 }
 
-export type FiltroEstadoTabla = 'TODAS' | 'PENDIENTES' | 'EXITOSAS';
+export type FiltroEstadoTabla = 'TODAS' | 'PENDIENTES' | 'EXITOSAS' | 'OBSERVACIONES';
 
 export type TipoAlertaProceso = 'SUCCESS' | 'WARNING' | 'ERROR' | 'INFO' | 'LOADING';
 

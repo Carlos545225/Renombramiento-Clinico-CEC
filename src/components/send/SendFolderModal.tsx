@@ -352,10 +352,10 @@ export const SendFolderModal: React.FC<SendFolderModalProps> = ({
                     disabled={totalFacturas === 0 || ocupada || estaImprimiendo}
                     onClick={onAbrirImpresion}
                     className="px-3.5 py-2 rounded-xl bg-alabaster dark:bg-carbon-850 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-700 text-ink dark:text-[#F2F0EA] font-semibold shadow-sm flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="Volver a imprimir la relación de facturas sin reenviar la carpeta"
+                    title="Imprimir la relación de facturas o guardarla como PDF"
                   >
                     <Printer className="w-3.5 h-3.5 text-forest-600 dark:text-forest-400" />
-                    <span>Imprimir</span>
+                    <span>Imprimir / PDF</span>
                   </button>
 
                   <button

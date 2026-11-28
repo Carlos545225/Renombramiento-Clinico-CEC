@@ -45,6 +45,10 @@ import {
   generarBytesReporteExcel,
   obtenerNombreCarpetaRaiz,
 } from './excelReportService';
+import {
+  construirNombreArchivoPdfRelacion,
+  generarBytesPdfRelacion,
+} from './pdfRelationService';
 
 interface PermisoDescriptor {
   mode?: 'read' | 'readwrite';
@@ -110,6 +114,7 @@ export interface ResultadoEjecucionFactura {
   tamanoCrcResultante?: string;
   opfUnido: boolean;
   tamanoOpfResultante?: string;
+  archivosActualesCarpeta?: string[];
 }
 
 let puenteLocalActivo = false;
@@ -619,6 +624,7 @@ async function recorrerDirectorioHandle(
         codigoFactura: codigoCarpeta,
         nombreCarpeta: dirHandle.name,
         rutaCarpeta: rutaAcumulada,
+        archivosEnCarpeta: nombresArchivos,
         archivoPdfOriginal: nombreObjetivoFactura || '',
         rutaPdfOriginal: nombreObjetivoFactura
           ? `${rutaAcumulada}\\${nombreObjetivoFactura}`
@@ -799,6 +805,7 @@ async function recorrerDirectorioHandle(
         codigoFactura: codigoExacto,
         nombreCarpeta: dirHandle.name,
         rutaCarpeta: rutaAcumulada,
+        archivosEnCarpeta: nombresArchivos,
         archivoPdfOriginal: arch.nombre,
         rutaPdfOriginal: `${rutaAcumulada}\\${arch.nombre}`,
         nuevoNombrePdf,
@@ -863,6 +870,7 @@ async function recorrerDirectorioHandle(
         codigoFactura: codigoXml,
         nombreCarpeta: dirHandle.name,
         rutaCarpeta: rutaAcumulada,
+        archivosEnCarpeta: nombresArchivos,
         archivoPdfOriginal: '',
         rutaPdfOriginal: '',
         nuevoNombrePdf: parXml.destino,
@@ -1106,6 +1114,7 @@ function procesarArchivosWebkit(
           codigoFactura: codigoCarpeta,
           nombreCarpeta,
           rutaCarpeta,
+          archivosEnCarpeta: nombres,
           archivoPdfOriginal: archivoPdf ? archivoPdf.name : '',
           rutaPdfOriginal: archivoPdf ? `${rutaCarpeta}\\${archivoPdf.name}` : '',
           nuevoNombrePdf: archivoPdf
@@ -1284,6 +1293,7 @@ function procesarArchivosWebkit(
           codigoFactura: codigoExacto,
           nombreCarpeta,
           rutaCarpeta,
+          archivosEnCarpeta: nombres,
           archivoPdfOriginal: f.name,
           rutaPdfOriginal: `${rutaCarpeta}\\${f.name}`,
           nuevoNombrePdf,
@@ -1346,6 +1356,7 @@ function procesarArchivosWebkit(
           codigoFactura: codigoXml,
           nombreCarpeta,
           rutaCarpeta,
+          archivosEnCarpeta: nombres,
           archivoPdfOriginal: '',
           rutaPdfOriginal: '',
           nuevoNombrePdf: parXml.destino,
@@ -1914,6 +1925,13 @@ export async function ejecutarRenombramiento(
         }
       }
 
+      const archivosActualesCarpeta: string[] = [];
+      for await (const [nomActual, entryActual] of dirHandle.entries()) {
+        if (entryActual.kind === 'file') {
+          archivosActualesCarpeta.push(nomActual);
+        }
+      }
+
       return {
         exitoso: true,
         mensaje: `Factura ${item.codigoFactura} procesada`,
@@ -1929,6 +1947,7 @@ export async function ejecutarRenombramiento(
         tamanoCrcResultante,
         opfUnido,
         tamanoOpfResultante,
+        archivosActualesCarpeta,
       };
     } catch (err) {
       return {
@@ -2109,6 +2128,23 @@ export async function ejecutarRenombramiento(
         opfUnido = true;
       }
 
+      let archivosActualesCarpeta: string[] | undefined;
+      try {
+        const listResp = await fetch('./__cec_fs/list-folder-files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folderPath: item.rutaCarpeta }),
+        });
+        if (listResp.ok) {
+          const listData = (await listResp.json()) as { files?: string[] };
+          if (Array.isArray(listData.files)) {
+            archivosActualesCarpeta = listData.files;
+          }
+        }
+      } catch {
+        // Conservar lista previa si falla la consulta
+      }
+
       return {
         exitoso: true,
         mensaje: `Factura ${item.codigoFactura} procesada`,
@@ -2124,6 +2160,7 @@ export async function ejecutarRenombramiento(
         tamanoCrcResultante,
         opfUnido,
         tamanoOpfResultante,
+        archivosActualesCarpeta,
       };
     } catch (err) {
       return {
@@ -2150,6 +2187,71 @@ export async function ejecutarRenombramiento(
     crcUnido: false,
     opfUnido: false,
   };
+}
+
+/**
+ * Refresca desde disco la lista real de archivos actuales de cada carpeta de factura
+ * para garantizar una verificación 100% exacta tras renombrar o al auditar manualmente.
+ */
+export async function refrescarArchivosEnCarpetas(
+  items: ItemFactura[]
+): Promise<ItemFactura[]> {
+  if (items.length === 0) return items;
+
+  if (await asegurarPuenteLocal()) {
+    const cachePorRuta = new Map<string, string[]>();
+    const actualizados: ItemFactura[] = [];
+
+    for (const item of items) {
+      const claveRuta = (item.rutaCarpeta || '').trim();
+      if (!claveRuta) {
+        actualizados.push(item);
+        continue;
+      }
+      let archivosDisco = cachePorRuta.get(claveRuta);
+      if (!archivosDisco) {
+        try {
+          const r = await fetch('./__cec_fs/list-folder-files', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ folderPath: claveRuta }),
+          });
+          if (r.ok) {
+            const j = (await r.json()) as { files?: string[] };
+            if (Array.isArray(j.files)) {
+              archivosDisco = j.files;
+              cachePorRuta.set(claveRuta, archivosDisco);
+            }
+          }
+        } catch {
+          // Conservar archivos previos en memoria
+        }
+      }
+      actualizados.push(
+        archivosDisco ? { ...item, archivosEnCarpeta: archivosDisco } : item
+      );
+    }
+    return actualizados;
+  }
+
+  const actualizadosHandle: ItemFactura[] = [];
+  for (const item of items) {
+    const dh = subdirectoriosPorItem.get(item.id);
+    if (!dh) {
+      actualizadosHandle.push(item);
+      continue;
+    }
+    try {
+      const nombres: string[] = [];
+      for await (const [nom, entry] of dh.entries()) {
+        if (entry.kind === 'file') nombres.push(nom);
+      }
+      actualizadosHandle.push({ ...item, archivosEnCarpeta: nombres });
+    } catch {
+      actualizadosHandle.push(item);
+    }
+  }
+  return actualizadosHandle;
 }
 
 export interface ResultadoEnvioCarpeta {
@@ -2888,4 +2990,103 @@ export async function imprimirRelacionEnImpresora(
     totalHojasImpresas: 0,
     mensaje: 'Servicio local de impresión no disponible.',
   };
+}
+
+/**
+ * Genera el PDF vectorial de la relación de facturas (con líneas de firma de
+ * Radicador y Empaquetador) y permite guardarlo en la ubicación elegida por el usuario.
+ */
+export async function guardarRelacionComoPdf(opciones: {
+  tipoHoja: TipoHojaImpresion;
+  orientacion?: OrientacionHojaImpresion;
+  limiteHojasPorCopia?: number;
+  rutaCarpetaPrincipal: string;
+  rutaDestinoEnviada: string;
+  nit: string;
+  items: ItemFactura[];
+}): Promise<{
+  exitoso: boolean;
+  cancelado?: boolean;
+  rutaGuardada?: string;
+  totalPaginas?: number;
+  mensaje?: string;
+}> {
+  try {
+    const { bytes, totalPaginas } = await generarBytesPdfRelacion({
+      tipoHoja: opciones.tipoHoja || 'CARTA',
+      orientacion: opciones.orientacion || 'AUTO',
+      limiteHojas: opciones.limiteHojasPorCopia || 0,
+      rutaCarpetaPrincipal: opciones.rutaCarpetaPrincipal,
+      rutaDestinoEnviada: opciones.rutaDestinoEnviada,
+      nit: opciones.nit,
+      items: opciones.items,
+    });
+
+    const nombreSugerido = construirNombreArchivoPdfRelacion(
+      opciones.rutaCarpetaPrincipal
+    );
+    const carpetaInicial =
+      (opciones.rutaDestinoEnviada || '').trim() ||
+      (opciones.rutaCarpetaPrincipal || '').trim();
+
+    if (await asegurarPuenteLocal()) {
+      const resp = await fetch('./__cec_fs/save-pdf-relation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          suggestedFileName: nombreSugerido,
+          defaultDir: carpetaInicial,
+          pdfBase64: uint8ArrayABase64(bytes),
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        cancelled?: boolean;
+        savedPath?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        return {
+          exitoso: false,
+          mensaje: data.error || 'No se pudo guardar el archivo PDF.',
+        };
+      }
+      if (data.cancelled) {
+        return { exitoso: false, cancelado: true };
+      }
+      return {
+        exitoso: true,
+        rutaGuardada: data.savedPath || nombreSugerido,
+        totalPaginas,
+      };
+    }
+
+    // Respaldo de descarga directa en navegador si no hay puente nativo
+    if (typeof document !== 'undefined') {
+      const ab = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(ab).set(bytes);
+      const blob = new Blob([ab], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombreSugerido;
+      a.click();
+      URL.revokeObjectURL(url);
+      return {
+        exitoso: true,
+        rutaGuardada: nombreSugerido,
+        totalPaginas,
+      };
+    }
+
+    return {
+      exitoso: false,
+      mensaje: 'No fue posible guardar el documento PDF.',
+    };
+  } catch (err) {
+    return {
+      exitoso: false,
+      mensaje: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

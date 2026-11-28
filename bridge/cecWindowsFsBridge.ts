@@ -442,6 +442,7 @@ export function cecWindowsFsBridge(): Plugin {
           codigoFactura: codigoCarpeta,
           nombreCarpeta,
           rutaCarpeta: dirActual,
+          archivosEnCarpeta: archivos,
           archivoPdfOriginal: archivoElegido || "",
           rutaPdfOriginal: rutaOrig,
           nuevoNombrePdf: archivoElegido
@@ -615,6 +616,7 @@ export function cecWindowsFsBridge(): Plugin {
           codigoFactura: codigoExacto,
           nombreCarpeta,
           rutaCarpeta: dirActual,
+          archivosEnCarpeta: archivos,
           archivoPdfOriginal: nombreArch,
           rutaPdfOriginal: rutaOrig,
           nuevoNombrePdf: nuevoNombre,
@@ -674,6 +676,7 @@ export function cecWindowsFsBridge(): Plugin {
           codigoFactura: codigoXml,
           nombreCarpeta,
           rutaCarpeta: dirActual,
+          archivosEnCarpeta: archivos,
           archivoPdfOriginal: "",
           rutaPdfOriginal: "",
           nuevoNombrePdf: parXml.destino,
@@ -2001,6 +2004,7 @@ function Invoke-SingleCopyJob {
     $brushMuted = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(71, 85, 105))
     $penBorder = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(203, 213, 225), 0.8)
     $penStrong = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(22, 58, 44), 1.2)
+    $penSign = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(30, 41, 59), 1.0)
 
     $colWidthUnit = $w / [float]([Math]::Max(1, $cols.Count))
     $densityScale = if ($colWidthUnit -lt 125) { 0.85 } elseif ($colWidthUnit -lt 160) { 0.92 } else { 1.0 }
@@ -2011,6 +2015,7 @@ function Invoke-SingleCopyJob {
     $fontColHeader = New-Object System.Drawing.Font("Segoe UI", ([float]([Math]::Max(7.0, 9.0 * $finalScale))), [System.Drawing.FontStyle]::Bold)
     $fontCell = New-Object System.Drawing.Font("Consolas", ([float]([Math]::Max(7.2, 9.0 * $finalScale))), [System.Drawing.FontStyle]::Regular)
     $fontTotal = New-Object System.Drawing.Font("Segoe UI", ([float]([Math]::Max(7.2, 8.5 * $finalScale))), [System.Drawing.FontStyle]::Bold)
+    $fontSign = New-Object System.Drawing.Font("Segoe UI", ([float]([Math]::Max(7.5, 8.5 * $scaleFactor))), [System.Drawing.FontStyle]::Bold)
     $fontFooter = New-Object System.Drawing.Font("Segoe UI", ([float](7.5 * $scaleFactor)), [System.Drawing.FontStyle]::Regular)
 
     $sfLeft = New-Object System.Drawing.StringFormat
@@ -2066,8 +2071,9 @@ function Invoke-SingleCopyJob {
 
     # 4. Filas de facturas escaladas dinamicamente al alto disponible de la hoja
     $totBarH = [float](21.0 * $scaleFactor)
+    $sigAreaH = [float](62.0 * $scaleFactor)
     $footBarH = [float](18.0 * $scaleFactor)
-    $footerReserve = if ($spec.showTotals) { $totBarH + $footBarH + 8.0 } else { $footBarH + 6.0 }
+    $footerReserve = (if ($spec.showTotals) { $totBarH + (8.0 * $scaleFactor) } else { 6.0 * $scaleFactor }) + $sigAreaH + $footBarH
     $availH = $bottomLimit - $y - $footerReserve
 
     $maxRowsThisPage = 0
@@ -2115,8 +2121,22 @@ function Invoke-SingleCopyJob {
       $y += $totBarH
     }
 
-    # 6. Pie de pagina adaptado al tamaño de hoja
+    # 6. Firmas inferiores (Radicador y Empaquetador) + Pie de pagina
     $footerY = $bottomLimit - $footBarH
+    $sigLineW = [float]([Math]::Min((230.0 * $scaleFactor), ($w * 0.36)))
+    $sigLeftX = [float]($x0 + (($w * 0.5 - $sigLineW) * 0.5))
+    $sigRightX = [float]($x0 + ($w * 0.5) + (($w * 0.5 - $sigLineW) * 0.5))
+    $sigLineY = [float]($footerY - (22.0 * $scaleFactor))
+    $sigLblH = [float](16.0 * $scaleFactor)
+
+    $g.DrawLine($penSign, $sigLeftX, $sigLineY, ($sigLeftX + $sigLineW), $sigLineY)
+    $rectSigL = New-Object System.Drawing.RectangleF(($sigLeftX - 10), ($sigLineY + (3.0 * $scaleFactor)), ($sigLineW + 20), $sigLblH)
+    $g.DrawString("FIRMA DEL RADICADOR", $fontSign, $brushInk, $rectSigL, $sfCenter)
+
+    $g.DrawLine($penSign, $sigRightX, $sigLineY, ($sigRightX + $sigLineW), $sigLineY)
+    $rectSigR = New-Object System.Drawing.RectangleF(($sigRightX - 10), ($sigLineY + (3.0 * $scaleFactor)), ($sigLineW + 20), $sigLblH)
+    $g.DrawString("FIRMA DEL EMPAQUETADOR", $fontSign, $brushInk, $rectSigR, $sfCenter)
+
     $rectFootL = New-Object System.Drawing.RectangleF($x0, $footerY, ($w * 0.65), $footBarH)
     $rectFootR = New-Object System.Drawing.RectangleF(($x0 + $w * 0.65), $footerY, ($w * 0.35), $footBarH)
     $copyTxt = if ($item.totalCopies -gt 1) { " - Copia $($item.copyNum)/$($item.totalCopies)" } else { "" }
@@ -2231,6 +2251,109 @@ Write-Output ([PSCustomObject]@{
         } catch (e) {
           res.statusCode = 500;
           res.end(JSON.stringify({ ok: false, error: String(e) }));
+        }
+        return;
+      }
+
+      if (url.endsWith("/__cec_fs/save-pdf-relation") && req.method === "POST") {
+        try {
+          const body = await leerBodyJson(req);
+          let suggestedName = path.basename(
+            String(body.suggestedFileName || "Relacion_Facturas_CEC.pdf").trim()
+          );
+          if (!suggestedName) suggestedName = "Relacion_Facturas_CEC.pdf";
+          if (!suggestedName.toLowerCase().endsWith(".pdf")) suggestedName += ".pdf";
+
+          const defaultDir = String(body.defaultDir || "").trim();
+          const rawB64 = String(body.pdfBase64 || "").trim();
+          if (!rawB64) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false, error: "El contenido PDF está vacío." }));
+            return;
+          }
+
+          const cleanB64 = rawB64.includes(",") ? rawB64.split(",")[1] : rawB64;
+          const pdfBuffer = Buffer.from(cleanB64, "base64");
+
+          const initDirSafe =
+            defaultDir && fs.existsSync(defaultDir) && fs.statSync(defaultDir).isDirectory()
+              ? defaultDir.replace(/'/g, "''")
+              : "";
+          const fileSafe = suggestedName.replace(/'/g, "''");
+
+          const psSaveDialog = [
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+            "Add-Type -AssemblyName System.Windows.Forms",
+            "[System.Windows.Forms.Application]::EnableVisualStyles()",
+            "$topOwner = New-Object System.Windows.Forms.Form",
+            "$topOwner.TopMost = $true",
+            "$topOwner.ShowInTaskbar = $false",
+            "$topOwner.Opacity = 0",
+            "$sfd = New-Object System.Windows.Forms.SaveFileDialog",
+            "$sfd.Title = 'Guardar relacion de facturas en PDF'",
+            "$sfd.Filter = 'Documento PDF (*.pdf)|*.pdf'",
+            "$sfd.DefaultExt = 'pdf'",
+            "$sfd.AddExtension = $true",
+            "$sfd.OverwritePrompt = $true",
+            `$sfd.FileName = '${fileSafe}'`,
+            initDirSafe ? `$sfd.InitialDirectory = '${initDirSafe}'` : "",
+            "$dr = $sfd.ShowDialog($topOwner)",
+            "$topOwner.Dispose()",
+            "if ($dr -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $sfd.FileName }",
+          ]
+            .filter(Boolean)
+            .join("; ");
+
+          execFile(
+            "powershell.exe",
+            ["-NoProfile", "-Sta", "-WindowStyle", "Hidden", "-Command", psSaveDialog],
+            (err, stdout) => {
+              if (err) {
+                res.statusCode = 500;
+                res.end(JSON.stringify({ ok: false, error: String(err) }));
+                return;
+              }
+              const chosen = (stdout || "").trim();
+              if (!chosen) {
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, cancelled: true }));
+                return;
+              }
+              try {
+                fs.mkdirSync(path.dirname(chosen), { recursive: true });
+                fs.writeFileSync(chosen, pdfBuffer);
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true, cancelled: false, savedPath: chosen }));
+              } catch (writeErr) {
+                res.statusCode = 500;
+                res.end(JSON.stringify({ ok: false, error: String(writeErr) }));
+              }
+            }
+          );
+        } catch (e) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: String(e) }));
+        }
+        return;
+      }
+
+      if (url.endsWith("/__cec_fs/list-folder-files") && req.method === "POST") {
+        try {
+          const body = await leerBodyJson(req);
+          const folderPath = String(body.folderPath || "").trim();
+          let files: string[] = [];
+          if (folderPath && fs.existsSync(folderPath) && fs.statSync(folderPath).isDirectory()) {
+            files = fs
+              .readdirSync(folderPath, { withFileTypes: true })
+              .filter((d) => d.isFile())
+              .map((d) => d.name)
+              .sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: true, files }));
+        } catch (e) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, files: [], error: String(e) }));
         }
         return;
       }

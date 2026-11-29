@@ -169,7 +169,11 @@ function recalcularItemConReglas(
       ? nombreCrcObjetivo
       : opfPendiente
       ? nombreOpfObjetivo
-      : nombrePdeObjetivo,
+      : item.archivoPdxExistente ||
+        item.archivoPdeExistente ||
+        item.archivoCrcExistente ||
+        item.archivoOpfExistente ||
+        nombrePdxObjetivo,
     rutaPdfNuevo: tieneFactura
       ? `${item.rutaCarpeta}${separador}${nuevoNombrePdf}`
       : '',
@@ -781,6 +785,9 @@ export const App: React.FC = () => {
 
   const manejarCambiarModoXml = (nuevoModo: ModoRenombradoXml) => {
     setModoXml(nuevoModo);
+    if (!xmlActivo) {
+      setXmlActivo(true);
+    }
     const actualizada: ParametrosConfiguracion = {
       ...config,
       xmlActivo: true,
@@ -794,6 +801,9 @@ export const App: React.FC = () => {
     };
     setConfig(actualizada);
     guardarConfiguracion(actualizada);
+    if (!xmlActivo) {
+      agregarLog('INFO', 'Renombrador XML activo');
+    }
     emitirAlerta({
       id: 'proceso-modo-xml',
       tipo: 'INFO',
@@ -1107,7 +1117,8 @@ export const App: React.FC = () => {
                 : '',
               xmlRenombrado: Boolean(f.xmlRenombrado || resultado.xmlRenombrado),
               estado: 'EXITOSO',
-              fomagCopiado: resultado.fomagCopiado,
+              mensajeError: undefined,
+              fomagCopiado: Boolean(f.fomagCopiado || resultado.fomagCopiado),
               tieneFomag: f.tieneFomag || resultado.fomagCopiado,
               pdxUnido: f.pdxUnido || resultado.pdxUnido,
               tienePdxGenerado: f.tienePdxGenerado || resultado.pdxUnido,
@@ -1185,25 +1196,23 @@ export const App: React.FC = () => {
         } else {
           erroresCount++;
           ultimoError = resultado.mensaje || `Error en ${item.codigoFactura}`;
-          setFacturas((prev) =>
-            prev.map((f) =>
-              f.id === item.id
-                ? { ...f, estado: 'ERROR', mensajeError: resultado.mensaje }
-                : f
-            )
-          );
+          const marcarError = (f: ItemFactura): ItemFactura =>
+            f.id === item.id
+              ? { ...f, estado: 'ERROR', mensajeError: resultado.mensaje || ultimoError }
+              : f;
+          snapshotFacturas = snapshotFacturas.map(marcarError);
+          setFacturas((prev) => prev.map(marcarError));
           agregarLog('ERROR', `Error en ${item.codigoFactura}`, resultado.mensaje);
         }
       } catch (err) {
         erroresCount++;
         ultimoError = err instanceof Error ? err.message : String(err);
-        setFacturas((prev) =>
-          prev.map((f) =>
-            f.id === item.id
-              ? { ...f, estado: 'ERROR', mensajeError: String(err) }
-              : f
-          )
-        );
+        const marcarErrorCatch = (f: ItemFactura): ItemFactura =>
+          f.id === item.id
+            ? { ...f, estado: 'ERROR', mensajeError: ultimoError }
+            : f;
+        snapshotFacturas = snapshotFacturas.map(marcarErrorCatch);
+        setFacturas((prev) => prev.map(marcarErrorCatch));
         agregarLog('ERROR', `Fallo en ${item.codigoFactura}`, String(err));
       }
 

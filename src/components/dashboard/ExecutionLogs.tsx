@@ -107,6 +107,11 @@ export const ExecutionLogs: React.FC<ExecutionLogsProps> = ({ logs, onLimpiarLog
                       <span className="text-ink dark:text-stone-200 font-sans">
                         {log.mensaje}
                       </span>
+                      {log.detalle && (
+                        <div className="text-[10px] font-sans text-graphite dark:text-stone-400 break-words mt-0.5">
+                          {log.detalle}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))

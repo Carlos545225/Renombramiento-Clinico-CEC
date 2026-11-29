@@ -171,7 +171,6 @@ export const QuickControls: React.FC<QuickControlsProps> = ({
                 valorActivo={modoXml}
                 onChange={(v) => {
                   onCambiarModoXml(v as ModoRenombradoXml);
-                  if (!xmlActivo) onToggleXml(true);
                 }}
                 disabled={estaProcesando}
               />

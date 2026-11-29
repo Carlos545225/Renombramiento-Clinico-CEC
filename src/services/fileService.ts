@@ -21,6 +21,7 @@ import {
   extraerCodigoDePdfExacto,
   extraerCodigoFacturaDeXml,
   esArchivoXml,
+  esCarpetaFactura,
   buscarNombrePdfFacturaEnCarpeta,
   construirNuevoNombreFactura,
   construirNombreLdp,
@@ -37,6 +38,7 @@ import {
   esConsolidadoPdxPrevio,
   patronContieneVariableFactura,
   resolverArchivosPdxEnOrden,
+  resolverGruposConsolidadosEnOrden,
   unirYComprimirPdfsPdx,
 } from './pdxEngine';
 import {
@@ -546,33 +548,20 @@ async function recorrerDirectorioHandle(
       archivoFomagNombre,
     ];
 
-    const archivosPdxOrdenados = resolverArchivosPdxEnOrden(
+    const {
+      pdx: archivosPdxOrdenados,
+      pde: archivosPdeOrdenados,
+      crc: archivosCrcOrdenados,
+      opf: archivosOpfOrdenados,
+    } = resolverGruposConsolidadosEnOrden(
       nombresArchivos,
-      listaNombresPdx,
+      {
+        pdx: listaNombresPdx,
+        pde: listaNombresPde,
+        crc: listaNombresCrc,
+        opf: listaNombresOpf,
+      },
       excluidosBase,
-      contextoVariables
-    );
-    const archivosPdeOrdenados = resolverArchivosPdxEnOrden(
-      nombresArchivos,
-      listaNombresPde,
-      [...excluidosBase, ...archivosPdxOrdenados],
-      contextoVariables
-    );
-    const archivosCrcOrdenados = resolverArchivosPdxEnOrden(
-      nombresArchivos,
-      listaNombresCrc,
-      [...excluidosBase, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-      contextoVariables
-    );
-    const archivosOpfOrdenados = resolverArchivosPdxEnOrden(
-      nombresArchivos,
-      listaNombresOpf,
-      [
-        ...excluidosBase,
-        ...archivosPdxOrdenados,
-        ...archivosPdeOrdenados,
-        ...archivosCrcOrdenados,
-      ],
       contextoVariables
     );
 
@@ -767,33 +756,20 @@ async function recorrerDirectorioHandle(
         nombreLdpObjetivo,
         archivoFomagNombre,
       ];
-      const archivosPdxOrdenados = resolverArchivosPdxEnOrden(
+      const {
+        pdx: archivosPdxOrdenados,
+        pde: archivosPdeOrdenados,
+        crc: archivosCrcOrdenados,
+        opf: archivosOpfOrdenados,
+      } = resolverGruposConsolidadosEnOrden(
         nombresArchivos,
-        pdxConFactura,
+        {
+          pdx: pdxConFactura,
+          pde: pdeConFactura,
+          crc: crcConFactura,
+          opf: opfConFactura,
+        },
         excluidosPlano,
-        contextoPlano
-      );
-      const archivosPdeOrdenados = resolverArchivosPdxEnOrden(
-        nombresArchivos,
-        pdeConFactura,
-        [...excluidosPlano, ...archivosPdxOrdenados],
-        contextoPlano
-      );
-      const archivosCrcOrdenados = resolverArchivosPdxEnOrden(
-        nombresArchivos,
-        crcConFactura,
-        [...excluidosPlano, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-        contextoPlano
-      );
-      const archivosOpfOrdenados = resolverArchivosPdxEnOrden(
-        nombresArchivos,
-        opfConFactura,
-        [
-          ...excluidosPlano,
-          ...archivosPdxOrdenados,
-          ...archivosPdeOrdenados,
-          ...archivosCrcOrdenados,
-        ],
         contextoPlano
       );
 
@@ -1046,33 +1022,20 @@ function procesarArchivosWebkit(
         nombreLdpObjetivo,
         archivoFomagNombre,
       ];
-      const archivosPdxOrdenados = resolverArchivosPdxEnOrden(
+      const {
+        pdx: archivosPdxOrdenados,
+        pde: archivosPdeOrdenados,
+        crc: archivosCrcOrdenados,
+        opf: archivosOpfOrdenados,
+      } = resolverGruposConsolidadosEnOrden(
         nombres,
-        listaNombresPdx,
+        {
+          pdx: listaNombresPdx,
+          pde: listaNombresPde,
+          crc: listaNombresCrc,
+          opf: listaNombresOpf,
+        },
         excluidosBase,
-        contextoVariables
-      );
-      const archivosPdeOrdenados = resolverArchivosPdxEnOrden(
-        nombres,
-        listaNombresPde,
-        [...excluidosBase, ...archivosPdxOrdenados],
-        contextoVariables
-      );
-      const archivosCrcOrdenados = resolverArchivosPdxEnOrden(
-        nombres,
-        listaNombresCrc,
-        [...excluidosBase, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-        contextoVariables
-      );
-      const archivosOpfOrdenados = resolverArchivosPdxEnOrden(
-        nombres,
-        listaNombresOpf,
-        [
-          ...excluidosBase,
-          ...archivosPdxOrdenados,
-          ...archivosPdeOrdenados,
-          ...archivosCrcOrdenados,
-        ],
         contextoVariables
       );
 
@@ -1258,33 +1221,20 @@ function procesarArchivosWebkit(
           nombreLdpFac,
           archivoFomagNombre,
         ];
-        const archivosPdxOrdenados = resolverArchivosPdxEnOrden(
+        const {
+          pdx: archivosPdxOrdenados,
+          pde: archivosPdeOrdenados,
+          crc: archivosCrcOrdenados,
+          opf: archivosOpfOrdenados,
+        } = resolverGruposConsolidadosEnOrden(
           nombres,
-          pdxConFactura,
+          {
+            pdx: pdxConFactura,
+            pde: pdeConFactura,
+            crc: crcConFactura,
+            opf: opfConFactura,
+          },
           excluidosPlano,
-          contextoPlano
-        );
-        const archivosPdeOrdenados = resolverArchivosPdxEnOrden(
-          nombres,
-          pdeConFactura,
-          [...excluidosPlano, ...archivosPdxOrdenados],
-          contextoPlano
-        );
-        const archivosCrcOrdenados = resolverArchivosPdxEnOrden(
-          nombres,
-          crcConFactura,
-          [...excluidosPlano, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-          contextoPlano
-        );
-        const archivosOpfOrdenados = resolverArchivosPdxEnOrden(
-          nombres,
-          opfConFactura,
-          [
-            ...excluidosPlano,
-            ...archivosPdxOrdenados,
-            ...archivosPdeOrdenados,
-            ...archivosCrcOrdenados,
-          ],
           contextoPlano
         );
 
@@ -1448,12 +1398,13 @@ async function unirYGuardarEnDirHandle(
     }
   }
 
+  const esSubcarpetaFc = esCarpetaFactura(dirHandle.name);
   const previoExistente = buscarConsolidadoExistenteEnCarpeta(
     nombresEnDir,
     tipo,
     nombreObjetivo,
     codigoFactura,
-    false
+    !esSubcarpetaFc
   );
 
   // Si ya existe un consolidado previo y el check está desactivado, conservarlo intacto sin unir
@@ -1493,7 +1444,11 @@ async function unirYGuardarEnDirHandle(
     if (
       entryExistente.kind === 'file' &&
       (nombreExistente.trim().toUpperCase() === nombreObjetivo.trim().toUpperCase() ||
-        esConsolidadoPdxPrevio(nombreExistente, codigoFactura, tipo))
+        esConsolidadoPdxPrevio(
+          nombreExistente,
+          esSubcarpetaFc ? undefined : codigoFactura,
+          tipo
+        ))
     ) {
       previosAEliminar.push(nombreExistente);
     }
@@ -1788,35 +1743,29 @@ export async function ejecutarRenombramiento(
 
       let xmlRenombrado = false;
       if (debeRenombrarXml) {
-        for (const parXml of paresXmlPendientes) {
+        const temporalesXml: { tmpName: string; destino: string; bytes: ArrayBuffer }[] = [];
+        for (let idx = 0; idx < paresXmlPendientes.length; idx++) {
+          const parXml = paresXmlPendientes[idx];
           const handleXmlOrig = await dirHandle.getFileHandle(parXml.origen);
           const fileXmlOrig = await handleXmlOrig.getFile();
           const bytesXml = await fileXmlOrig.arrayBuffer();
+          const tmpName = `__cec_tmp_xml_${Date.now()}_${idx}_${Math.random()
+            .toString(36)
+            .slice(2, 7)}.xml`;
+          const handleTmp = await dirHandle.getFileHandle(tmpName, { create: true });
+          const wTmp = await handleTmp.createWritable();
+          await wTmp.write(bytesXml);
+          await wTmp.close();
+          await dirHandle.removeEntry(parXml.origen);
+          temporalesXml.push({ tmpName, destino: parXml.destino, bytes: bytesXml });
+        }
 
-          if (parXml.origen.toLowerCase() === parXml.destino.toLowerCase()) {
-            const tmpName = `__cec_tmp_${Date.now()}_${parXml.destino}`;
-            const handleTmp = await dirHandle.getFileHandle(tmpName, { create: true });
-            const wTmp = await handleTmp.createWritable();
-            await wTmp.write(bytesXml);
-            await wTmp.close();
-            await dirHandle.removeEntry(parXml.origen);
-
-            const handleFinal = await dirHandle.getFileHandle(parXml.destino, {
-              create: true,
-            });
-            const wFinal = await handleFinal.createWritable();
-            await wFinal.write(bytesXml);
-            await wFinal.close();
-            await dirHandle.removeEntry(tmpName);
-          } else {
-            const handleXmlNuevo = await dirHandle.getFileHandle(parXml.destino, {
-              create: true,
-            });
-            const escribibleXml = await handleXmlNuevo.createWritable();
-            await escribibleXml.write(bytesXml);
-            await escribibleXml.close();
-            await dirHandle.removeEntry(parXml.origen);
-          }
+        for (const t of temporalesXml) {
+          const handleFinal = await dirHandle.getFileHandle(t.destino, { create: true });
+          const wFinal = await handleFinal.createWritable();
+          await wFinal.write(t.bytes);
+          await wFinal.close();
+          await dirHandle.removeEntry(t.tmpName);
         }
         xmlRenombrado = true;
       }
@@ -1896,7 +1845,7 @@ export async function ejecutarRenombramiento(
       let fomagCopiado = false;
       if (fomagActivo && !item.tieneFomag && nombreLdpDestino) {
         let fomagB64Efectivo = archivoFomagBase64 || '';
-        if (!fomagB64Efectivo && puenteLocalActivo) {
+        if (!fomagB64Efectivo && (await asegurarPuenteLocal())) {
           try {
             const respFomag = await fetch('./__cec_fs/read-fomag', {
               method: 'POST',
@@ -1965,7 +1914,7 @@ export async function ejecutarRenombramiento(
   }
 
   // 3. Puente local Node/Vite
-  if (puenteLocalActivo) {
+  if (await asegurarPuenteLocal()) {
     try {
       let pdfRenombrado = false;
       let fomagCopiado = false;
@@ -2198,6 +2147,38 @@ export async function refrescarArchivosEnCarpetas(
 ): Promise<ItemFactura[]> {
   if (items.length === 0) return items;
 
+  if (estaEnEntornoTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const cacheTauri = new Map<string, string[]>();
+    const actualizadosTauri: ItemFactura[] = [];
+
+    for (const item of items) {
+      const claveRuta = (item.rutaCarpeta || '').trim();
+      if (!claveRuta) {
+        actualizadosTauri.push(item);
+        continue;
+      }
+      let archivosDisco = cacheTauri.get(claveRuta);
+      if (!archivosDisco) {
+        try {
+          const lista = await invoke<string[]>('list_folder_files', {
+            folderPath: claveRuta,
+          });
+          if (Array.isArray(lista)) {
+            archivosDisco = lista;
+            cacheTauri.set(claveRuta, archivosDisco);
+          }
+        } catch {
+          // Conservar archivos previos en memoria
+        }
+      }
+      actualizadosTauri.push(
+        archivosDisco ? { ...item, archivosEnCarpeta: archivosDisco } : item
+      );
+    }
+    return actualizadosTauri;
+  }
+
   if (await asegurarPuenteLocal()) {
     const cachePorRuta = new Map<string, string[]>();
     const actualizados: ItemFactura[] = [];
@@ -2418,6 +2399,7 @@ export async function enviarCopiaCarpetaRevisada(
   }
 
   const esRutaFisica = (r: string) => /^[a-zA-Z]:[\\/]/.test(r) || r.startsWith('\\\\');
+  const puenteActivo = await asegurarPuenteLocal();
 
   // 2. Ambos son Handles del explorador moderno (Seleccionar + Examinar)
   if (
@@ -2455,7 +2437,7 @@ export async function enviarCopiaCarpetaRevisada(
   }
 
   // 3. Ambas son rutas físicas completas de Windows o red (D:\... o \\SERVIDOR\...)
-  if (puenteLocalActivo && esRutaFisica(origenLimpio) && esRutaFisica(destinoLimpio)) {
+  if (puenteActivo && esRutaFisica(origenLimpio) && esRutaFisica(destinoLimpio)) {
     try {
       const resp = await fetch('./__cec_fs/copy-folder', {
         method: 'POST',
@@ -2500,7 +2482,7 @@ export async function enviarCopiaCarpetaRevisada(
 
   // 4. Origen abierto con Seleccionar (Handle) -> Destino pegado como ruta física (D:\... o \\...)
   if (
-    puenteLocalActivo &&
+    puenteActivo &&
     directorioRaizHandle &&
     origenLimpio === etiquetaDirectorioHandle &&
     esRutaFisica(destinoLimpio)
@@ -2561,7 +2543,7 @@ export async function enviarCopiaCarpetaRevisada(
 
   // 5. Origen escrito como ruta física (D:\...) -> Destino elegido con Examinar (Handle)
   if (
-    puenteLocalActivo &&
+    puenteActivo &&
     esRutaFisica(origenLimpio) &&
     destinoEnvioHandle &&
     destinoLimpio === etiquetaDestinoEnvioHandle
@@ -2723,7 +2705,10 @@ export async function guardarReporteExcelEnCarpetaPrincipal(
   }
 
   // 3. Puente Local Windows cuando la ruta principal es una ruta física (D:\... o \\...)
-  if (puenteLocalActivo && (/^[a-zA-Z]:[\\/]/.test(raizLimpia) || raizLimpia.startsWith('\\\\'))) {
+  if (
+    (await asegurarPuenteLocal()) &&
+    (/^[a-zA-Z]:[\\/]/.test(raizLimpia) || raizLimpia.startsWith('\\\\'))
+  ) {
     try {
       const resp = await fetch('./__cec_fs/write-excel-report', {
         method: 'POST',

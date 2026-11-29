@@ -373,31 +373,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 unirConExistente={Boolean(formData.unirConExistentePdx)}
                 escalaGrises={Boolean(formData.escalaGrisesPdx)}
                 onCambiarListaPdx={(listaNombresPdx) =>
-                  setFormData({ ...formData, listaNombresPdx })
+                  setFormData((prev) => ({ ...prev, listaNombresPdx }))
                 }
                 onCambiarListaPde={(listaNombresPde) =>
-                  setFormData({ ...formData, listaNombresPde })
+                  setFormData((prev) => ({ ...prev, listaNombresPde }))
                 }
                 onCambiarListaCrc={(listaNombresCrc) =>
-                  setFormData({ ...formData, listaNombresCrc })
+                  setFormData((prev) => ({ ...prev, listaNombresCrc }))
                 }
                 onCambiarListaOpf={(listaNombresOpf) =>
-                  setFormData({ ...formData, listaNombresOpf })
+                  setFormData((prev) => ({ ...prev, listaNombresOpf }))
                 }
                 onCambiarNivelCompresion={(nivelCompresionPdx) =>
-                  setFormData({ ...formData, nivelCompresionPdx })
+                  setFormData((prev) => ({ ...prev, nivelCompresionPdx }))
                 }
                 onCambiarTamanoHoja={(tamanoHojaPdx) =>
-                  setFormData({ ...formData, tamanoHojaPdx })
+                  setFormData((prev) => ({ ...prev, tamanoHojaPdx }))
                 }
                 onCambiarConservarOriginales={(conservarOriginalesPdx) =>
-                  setFormData({ ...formData, conservarOriginalesPdx })
+                  setFormData((prev) => ({ ...prev, conservarOriginalesPdx }))
                 }
                 onCambiarUnirConExistente={(unirConExistentePdx) =>
-                  setFormData({ ...formData, unirConExistentePdx })
+                  setFormData((prev) => ({ ...prev, unirConExistentePdx }))
                 }
                 onCambiarEscalaGrises={(escalaGrisesPdx) =>
-                  setFormData({ ...formData, escalaGrisesPdx })
+                  setFormData((prev) => ({ ...prev, escalaGrisesPdx }))
                 }
               />
 

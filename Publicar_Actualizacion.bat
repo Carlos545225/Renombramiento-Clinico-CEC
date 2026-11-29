@@ -10,19 +10,21 @@ echo   PUBLICADOR DE NUEVA ACTUALIZACION (.EXE) EN GITHUB RELEASES
 echo   Repositorio: Carlos545225/Renombramiento-Clinico-CEC
 echo ============================================================================
 echo.
-echo Este asistente incrementara automaticamente la version, compilara el nuevo
-echo Renombramiento-Clinico-CEC.exe y lo subira a GitHub para que todos los
-echo equipos con el .exe reciban el aviso de nueva actualizacion.
+echo Este asistente compilara el nuevo Renombramiento-Clinico-CEC.exe y lo subira
+echo a GitHub para que todos los equipos con el .exe reciban la actualizacion.
 echo.
+
+set "VER_UPD="
+set /p "VER_UPD=Version a publicar (ej. 1.1.0, o pulse Enter para usar la sugerida): "
 
 set "NOTAS_UPD="
 set /p "NOTAS_UPD=Escriba brevemente que cambio (o pulse Enter para continuar): "
 
-if "%NOTAS_UPD%"=="" (
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\publish-release.ps1"
-) else (
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\publish-release.ps1" -Notas "%NOTAS_UPD%"
-)
+set "PS_ARGS="
+if not "%VER_UPD%"=="" set "PS_ARGS=%PS_ARGS% -Version ""%VER_UPD%"""
+if not "%NOTAS_UPD%"=="" set "PS_ARGS=%PS_ARGS% -Notas ""%NOTAS_UPD%"""
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\publish-release.ps1"%PS_ARGS%
 
 if errorlevel 1 (
   echo.

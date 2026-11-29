@@ -9,7 +9,7 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
@@ -24,6 +24,8 @@ pub struct ItemFactura {
     pub nombre_carpeta: String,
     #[serde(rename = "rutaCarpeta")]
     pub ruta_carpeta: String,
+    #[serde(rename = "archivosEnCarpeta", default)]
+    pub archivos_en_carpeta: Vec<String>,
     #[serde(rename = "archivoPdfOriginal")]
     pub archivo_pdf_original: String,
     #[serde(rename = "rutaPdfOriginal")]
@@ -307,6 +309,101 @@ fn resolver_archivos_pdx_en_orden(
         }
     }
     resultado
+}
+
+fn resolver_cuatro_grupos(
+    nombres: &[String],
+    lista_pdx: &[String],
+    lista_pde: &[String],
+    lista_crc: &[String],
+    lista_opf: &[String],
+    excluidos_base: &[String],
+    codigo_factura: &str,
+    nit: &str,
+    prefijo: &str,
+) -> [Vec<String>; 4] {
+    let listas = [lista_pdx, lista_pde, lista_crc, lista_opf];
+    let ex_base_set: HashSet<String> = excluidos_base
+        .iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_uppercase())
+        .collect();
+
+    let mut exactos_por_grupo: [HashSet<String>; 4] = [
+        HashSet::new(),
+        HashSet::new(),
+        HashSet::new(),
+        HashSet::new(),
+    ];
+
+    for (idx, lista) in listas.iter().enumerate() {
+        for arch in nombres {
+            let up = arch.trim().to_uppercase();
+            if ex_base_set.contains(&up)
+                || ((up.starts_with("PDX_")
+                    || up.starts_with("PDE_")
+                    || up.starts_with("CRC_")
+                    || up.starts_with("OPF_")
+                    || up.starts_with("LDP_"))
+                    && up.ends_with(".PDF"))
+            {
+                continue;
+            }
+            for item_lista in *lista {
+                if item_lista.trim().is_empty() {
+                    continue;
+                }
+                if obtener_orden_pdx(arch, item_lista, codigo_factura, nit, prefijo) == Some(-1) {
+                    exactos_por_grupo[idx].insert(up.clone());
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut ya_tomados: Vec<String> = Vec::new();
+    let mut salidas: [Vec<String>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..4 {
+        let mut ex_grupo: Vec<String> = excluidos_base.to_vec();
+        ex_grupo.extend(ya_tomados.clone());
+        for j in (i + 1)..4 {
+            for up in &exactos_por_grupo[j] {
+                if !exactos_por_grupo[i].contains(up) {
+                    ex_grupo.push(up.clone());
+                }
+            }
+        }
+        let res = resolver_archivos_pdx_en_orden(
+            nombres,
+            listas[i],
+            &ex_grupo,
+            codigo_factura,
+            nit,
+            prefijo,
+        );
+        ya_tomados.extend(res.clone());
+        salidas[i] = res;
+    }
+    salidas
+}
+
+fn extraer_codigo_de_xml(nombre: &str) -> Option<String> {
+    let limpio = nombre.trim();
+    if !limpio.to_lowercase().ends_with(".xml") {
+        return None;
+    }
+    let sin_ext = &limpio[..limpio.len() - 4];
+    if let Ok(rx_exact) = Regex::new(r"(?i)^FC\d+$") {
+        if rx_exact.is_match(sin_ext) {
+            return Some(sin_ext.to_uppercase());
+        }
+    }
+    if let Ok(rx_tok) = Regex::new(r"(?i)(?:^|[^A-Z0-9])(FC\d+)(?:$|[^A-Z0-9])") {
+        if let Some(caps) = rx_tok.captures(sin_ext) {
+            return Some(caps[1].to_uppercase());
+        }
+    }
+    None
 }
 
 fn codificar_base64(bytes: &[u8]) -> String {
@@ -595,47 +692,25 @@ fn scan_invoices(
                 nombre_pde_objetivo.clone(),
                 nombre_crc_objetivo.clone(),
                 nombre_opf_objetivo.clone(),
+                archivo_pdx_existente.clone().unwrap_or_default(),
+                archivo_pde_existente.clone().unwrap_or_default(),
+                archivo_crc_existente.clone().unwrap_or_default(),
+                archivo_opf_existente.clone().unwrap_or_default(),
                 nombre_ldp_objetivo.clone(),
                 fomag_name.clone(),
             ];
-            let archivos_pdx_ordenados = resolver_archivos_pdx_en_orden(
-                &solo_nombres,
-                &lista_pdx,
-                &excluidos_base,
-                &codigo_factura,
-                &nit,
-                &prefix,
-            );
-            let mut excluidos_pde = excluidos_base;
-            excluidos_pde.extend(archivos_pdx_ordenados.clone());
-            let archivos_pde_ordenados = resolver_archivos_pdx_en_orden(
-                &solo_nombres,
-                &lista_pde,
-                &excluidos_pde,
-                &codigo_factura,
-                &nit,
-                &prefix,
-            );
-            let mut excluidos_crc = excluidos_pde;
-            excluidos_crc.extend(archivos_pde_ordenados.clone());
-            let archivos_crc_ordenados = resolver_archivos_pdx_en_orden(
-                &solo_nombres,
-                &lista_crc,
-                &excluidos_crc,
-                &codigo_factura,
-                &nit,
-                &prefix,
-            );
-            let mut excluidos_opf = excluidos_crc;
-            excluidos_opf.extend(archivos_crc_ordenados.clone());
-            let archivos_opf_ordenados = resolver_archivos_pdx_en_orden(
-                &solo_nombres,
-                &lista_opf,
-                &excluidos_opf,
-                &codigo_factura,
-                &nit,
-                &prefix,
-            );
+            let [archivos_pdx_ordenados, archivos_pde_ordenados, archivos_crc_ordenados, archivos_opf_ordenados] =
+                resolver_cuatro_grupos(
+                    &solo_nombres,
+                    &lista_pdx,
+                    &lista_pde,
+                    &lista_crc,
+                    &lista_opf,
+                    &excluidos_base,
+                    &codigo_factura,
+                    &nit,
+                    &prefix,
+                );
 
             let archivos_xml_en_carpeta: Vec<String> = solo_nombres
                 .iter()
@@ -708,6 +783,7 @@ fn scan_invoices(
                     codigo_factura,
                     nombre_carpeta: folder_name,
                     ruta_carpeta: path.to_string_lossy().to_string(),
+                    archivos_en_carpeta: solo_nombres.clone(),
                     archivo_pdf_original: archivo_orig.clone(),
                     ruta_pdf_original: ruta_orig_str,
                     nuevo_nombre_pdf: if !archivo_orig.is_empty() {
@@ -805,6 +881,13 @@ fn scan_invoices(
                 .cloned()
                 .collect();
 
+            let mut xml_por_codigo: HashMap<String, Vec<String>> = HashMap::new();
+            for n in &solo_nombres {
+                if let Some(cod_xml) = extraer_codigo_de_xml(n) {
+                    xml_por_codigo.entry(cod_xml).or_default().push(n.clone());
+                }
+            }
+
             for (f_name, f_path) in &archivos_en_carpeta {
                 if let Some(caps) = regex_exact_pdf.captures(f_name.trim()) {
                     let codigo_factura = caps[1].to_uppercase();
@@ -820,54 +903,26 @@ fn scan_invoices(
                     let ruta_nuevo = path.join(&nuevo_nombre);
                     let ya_renombrado = f_name.trim().eq_ignore_ascii_case(&nuevo_nombre);
 
-                    let excluidos_plano = vec![
-                        f_name.clone(),
-                        nuevo_nombre.clone(),
-                        nombre_pdx_objetivo.clone(),
-                        nombre_pde_objetivo.clone(),
-                        nombre_crc_objetivo.clone(),
-                        nombre_opf_objetivo.clone(),
-                        nombre_ldp_fac.clone(),
-                        fomag_name.clone(),
-                    ];
-                    let archivos_pdx_ordenados = resolver_archivos_pdx_en_orden(
-                        &solo_nombres,
-                        &pdx_con_fac,
-                        &excluidos_plano,
-                        &codigo_factura,
+                    let xml_asociados = xml_por_codigo.remove(&codigo_factura).unwrap_or_default();
+                    let plan_xml = planificar_xml_carpeta(
+                        &xml_asociados,
+                        &modo_xml,
                         &nit,
-                        &prefix,
-                    );
-                    let mut excluidos_pde = excluidos_plano;
-                    excluidos_pde.extend(archivos_pdx_ordenados.clone());
-                    let archivos_pde_ordenados = resolver_archivos_pdx_en_orden(
-                        &solo_nombres,
-                        &pde_con_fac,
-                        &excluidos_pde,
                         &codigo_factura,
-                        &nit,
-                        &prefix,
                     );
-                    let mut excluidos_crc = excluidos_pde;
-                    excluidos_crc.extend(archivos_pde_ordenados.clone());
-                    let archivos_crc_ordenados = resolver_archivos_pdx_en_orden(
-                        &solo_nombres,
-                        &crc_con_fac,
-                        &excluidos_crc,
-                        &codigo_factura,
-                        &nit,
-                        &prefix,
-                    );
-                    let mut excluidos_opf = excluidos_crc;
-                    excluidos_opf.extend(archivos_crc_ordenados.clone());
-                    let archivos_opf_ordenados = resolver_archivos_pdx_en_orden(
-                        &solo_nombres,
-                        &opf_con_fac,
-                        &excluidos_opf,
-                        &codigo_factura,
-                        &nit,
-                        &prefix,
-                    );
+                    let par_xml_principal = plan_xml.first().cloned();
+                    let xml_pend = plan_xml.iter().any(|(o, d)| o.trim() != d.trim());
+                    let (xml_orig, ruta_xml_orig, xml_nuevo, ruta_xml_nuevo) =
+                        if let Some((o, d)) = &par_xml_principal {
+                            (
+                                o.clone(),
+                                path.join(o).to_string_lossy().to_string(),
+                                d.clone(),
+                                path.join(d).to_string_lossy().to_string(),
+                            )
+                        } else {
+                            (String::new(), String::new(), String::new(), String::new())
+                        };
 
                     let tamano_legible = fs::metadata(f_path)
                         .map(|m| format!("{:.1} KB", (m.len() as f64) / 1024.0))
@@ -902,20 +957,48 @@ fn scan_invoices(
                         true,
                     );
 
+                    let excluidos_plano = vec![
+                        f_name.clone(),
+                        nuevo_nombre.clone(),
+                        nombre_pdx_objetivo.clone(),
+                        nombre_pde_objetivo.clone(),
+                        nombre_crc_objetivo.clone(),
+                        nombre_opf_objetivo.clone(),
+                        arch_pdx_ex.clone().unwrap_or_default(),
+                        arch_pde_ex.clone().unwrap_or_default(),
+                        arch_crc_ex.clone().unwrap_or_default(),
+                        arch_opf_ex.clone().unwrap_or_default(),
+                        nombre_ldp_fac.clone(),
+                        fomag_name.clone(),
+                    ];
+                    let [archivos_pdx_ordenados, archivos_pde_ordenados, archivos_crc_ordenados, archivos_opf_ordenados] =
+                        resolver_cuatro_grupos(
+                            &solo_nombres,
+                            &pdx_con_fac,
+                            &pde_con_fac,
+                            &crc_con_fac,
+                            &opf_con_fac,
+                            &excluidos_plano,
+                            &codigo_factura,
+                            &nit,
+                            &prefix,
+                        );
+
                     resultados.push(ItemFactura {
                         id: format!("fc-{}-{}", path.to_string_lossy(), f_name),
                         codigo_factura,
                         nombre_carpeta: folder_name.clone(),
                         ruta_carpeta: path.to_string_lossy().to_string(),
+                        archivos_en_carpeta: solo_nombres.clone(),
                         archivo_pdf_original: f_name.clone(),
                         ruta_pdf_original: f_path.to_string_lossy().to_string(),
                         nuevo_nombre_pdf: nuevo_nombre,
                         ruta_pdf_nuevo: ruta_nuevo.to_string_lossy().to_string(),
-                        archivos_xml_en_carpeta: Vec::new(),
-                        archivo_xml_original: String::new(),
-                        ruta_xml_original: String::new(),
-                        nuevo_nombre_xml: String::new(),
-                        ruta_xml_nuevo: String::new(),
+                        archivos_xml_en_carpeta: xml_asociados,
+                        archivo_xml_original: xml_orig,
+                        ruta_xml_original: ruta_xml_orig,
+                        nuevo_nombre_xml: xml_nuevo,
+                        ruta_xml_nuevo,
                         xml_renombrado: false,
                         tiene_fomag: tiene_fomag_fac,
                         fomag_copiado: false,
@@ -944,15 +1027,83 @@ fn scan_invoices(
                         archivo_opf_existente: arch_opf_ex,
                         opf_unido: false,
                         tamano_opf_resultante: None,
-                        estado: if ya_renombrado {
-                            "OMITIDO".to_string()
-                        } else {
+                        estado: if !ya_renombrado || xml_pend {
                             "PENDIENTE".to_string()
+                        } else {
+                            "OMITIDO".to_string()
                         },
                         mensaje_error: None,
                         tamano_legible: Some(tamano_legible),
                     });
                 }
+            }
+
+            for (codigo_xml, xml_sueltos) in xml_por_codigo {
+                let plan_xml = planificar_xml_carpeta(&xml_sueltos, &modo_xml, &nit, &codigo_xml);
+                let Some((orig_x, dest_x)) = plan_xml.first().cloned() else {
+                    continue;
+                };
+                let xml_pend = plan_xml.iter().any(|(o, d)| o.trim() != d.trim());
+                let nombre_ldp_xml = format!("LDP_{}_{}.pdf", nit.trim(), codigo_xml);
+                let tiene_fomag_xml = solo_nombres
+                    .iter()
+                    .any(|n| n.trim().eq_ignore_ascii_case(&nombre_ldp_xml));
+                let ruta_xml_orig = path.join(&orig_x);
+                let tamano_xml = fs::metadata(&ruta_xml_orig)
+                    .map(|m| format!("{:.1} KB", (m.len() as f64) / 1024.0))
+                    .unwrap_or_else(|_| "XML".to_string());
+
+                resultados.push(ItemFactura {
+                    id: format!("fc-{}-xml-{}", path.to_string_lossy(), codigo_xml),
+                    codigo_factura: codigo_xml.clone(),
+                    nombre_carpeta: folder_name.clone(),
+                    ruta_carpeta: path.to_string_lossy().to_string(),
+                    archivos_en_carpeta: solo_nombres.clone(),
+                    archivo_pdf_original: String::new(),
+                    ruta_pdf_original: String::new(),
+                    nuevo_nombre_pdf: dest_x.clone(),
+                    ruta_pdf_nuevo: String::new(),
+                    archivos_xml_en_carpeta: xml_sueltos,
+                    archivo_xml_original: orig_x,
+                    ruta_xml_original: ruta_xml_orig.to_string_lossy().to_string(),
+                    nuevo_nombre_xml: dest_x.clone(),
+                    ruta_xml_nuevo: path.join(&dest_x).to_string_lossy().to_string(),
+                    xml_renombrado: false,
+                    tiene_fomag: tiene_fomag_xml,
+                    fomag_copiado: false,
+                    nombre_ldp_objetivo: nombre_ldp_xml,
+                    archivos_pdx_ordenados: Vec::new(),
+                    nombre_pdx_objetivo: format!("PDX_{}_{}.pdf", nit.trim(), codigo_xml),
+                    tiene_pdx_generado: false,
+                    archivo_pdx_existente: None,
+                    pdx_unido: false,
+                    tamano_pdx_resultante: None,
+                    archivos_pde_ordenados: Vec::new(),
+                    nombre_pde_objetivo: format!("PDE_{}_{}.pdf", nit.trim(), codigo_xml),
+                    tiene_pde_generado: false,
+                    archivo_pde_existente: None,
+                    pde_unido: false,
+                    tamano_pde_resultante: None,
+                    archivos_crc_ordenados: Vec::new(),
+                    nombre_crc_objetivo: format!("CRC_{}_{}.pdf", nit.trim(), codigo_xml),
+                    tiene_crc_generado: false,
+                    archivo_crc_existente: None,
+                    crc_unido: false,
+                    tamano_crc_resultante: None,
+                    archivos_opf_ordenados: Vec::new(),
+                    nombre_opf_objetivo: format!("OPF_{}_{}.pdf", nit.trim(), codigo_xml),
+                    tiene_opf_generado: false,
+                    archivo_opf_existente: None,
+                    opf_unido: false,
+                    tamano_opf_resultante: None,
+                    estado: if xml_pend {
+                        "PENDIENTE".to_string()
+                    } else {
+                        "OMITIDO".to_string()
+                    },
+                    mensaje_error: None,
+                    tamano_legible: Some(tamano_xml),
+                });
             }
         }
     }
@@ -1064,38 +1215,71 @@ fn rename_invoice(
         }
 
         if orig_path != target_path {
-            fs::rename(orig_path, target_path)
-                .map_err(|e| format!("No se pudo renombrar el archivo: {}", e))?;
+            let orig_str = orig_path.to_string_lossy().to_string();
+            let target_str = target_path.to_string_lossy().to_string();
+            if orig_str.eq_ignore_ascii_case(&target_str) {
+                let carpeta = Path::new(&item.ruta_carpeta);
+                let tmp_pdf = carpeta.join(format!("__cec_tmp_pdf_{}.pdf", std::process::id()));
+                fs::rename(orig_path, &tmp_pdf)
+                    .map_err(|e| format!("No se pudo renombrar el archivo: {}", e))?;
+                fs::rename(&tmp_pdf, target_path)
+                    .map_err(|e| format!("No se pudo renombrar el archivo: {}", e))?;
+            } else {
+                if target_path.exists() {
+                    let _ = fs::remove_file(target_path);
+                }
+                fs::rename(orig_path, target_path)
+                    .map_err(|e| format!("No se pudo renombrar el archivo: {}", e))?;
+            }
         }
     }
 
     let mut xml_renombrado = false;
     if let Some(pares) = xml_renames {
         let carpeta = Path::new(&item.ruta_carpeta);
-        for par in pares {
-            let orig_name = par.orig_name.trim();
-            let target_name = par.target_name.trim();
-            if orig_name.is_empty() || target_name.is_empty() || orig_name == target_name {
-                continue;
-            }
-            let src_xml = carpeta.join(orig_name);
-            let dst_xml = carpeta.join(target_name);
+        let pares_pendientes: Vec<(PathBuf, PathBuf)> = pares
+            .into_iter()
+            .filter_map(|par| {
+                let orig_name = par.orig_name.trim().to_string();
+                let target_name = par.target_name.trim().to_string();
+                if orig_name.is_empty() || target_name.is_empty() || orig_name == target_name {
+                    None
+                } else {
+                    Some((carpeta.join(&orig_name), carpeta.join(&target_name)))
+                }
+            })
+            .collect();
+
+        for (src_xml, _) in &pares_pendientes {
             if !src_xml.exists() {
                 return Err(format!(
                     "El archivo XML original no existe: {}",
                     src_xml.to_string_lossy()
                 ));
             }
-            if orig_name.eq_ignore_ascii_case(target_name) {
-                let tmp_xml = carpeta.join(format!("__cec_tmp_{}", target_name));
-                fs::rename(&src_xml, &tmp_xml)
-                    .map_err(|e| format!("No se pudo renombrar XML: {}", e))?;
-                fs::rename(&tmp_xml, &dst_xml)
-                    .map_err(|e| format!("No se pudo renombrar XML: {}", e))?;
-            } else {
-                fs::rename(&src_xml, &dst_xml)
-                    .map_err(|e| format!("No se pudo renombrar XML: {}", e))?;
+        }
+
+        let mut temporales: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::with_capacity(pares_pendientes.len());
+        let pid = std::process::id();
+        for (idx, (src_xml, dst_xml)) in pares_pendientes.into_iter().enumerate() {
+            let tmp_xml = carpeta.join(format!("__cec_tmp_xml_{}_{}.xml", pid, idx));
+            if let Err(e) = fs::rename(&src_xml, &tmp_xml) {
+                for (orig, tmp, _) in &temporales {
+                    if tmp.exists() && !orig.exists() {
+                        let _ = fs::rename(tmp, orig);
+                    }
+                }
+                return Err(format!("No se pudo renombrar XML: {}", e));
             }
+            temporales.push((src_xml, tmp_xml, dst_xml));
+        }
+
+        for (_, tmp_xml, dst_xml) in temporales {
+            if dst_xml.exists() {
+                let _ = fs::remove_file(&dst_xml);
+            }
+            fs::rename(&tmp_xml, &dst_xml)
+                .map_err(|e| format!("No se pudo renombrar XML: {}", e))?;
             xml_renombrado = true;
         }
     }
@@ -1440,6 +1624,79 @@ fn save_excel_report(
     Ok(nombre_alt)
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InfoImpresoras {
+    #[serde(rename = "defaultPrinter")]
+    pub default_printer: String,
+    pub printers: Vec<String>,
+}
+
+#[tauri::command]
+fn list_folder_files(folder_path: String) -> Result<Vec<String>, String> {
+    let dir = Path::new(folder_path.trim());
+    let mut files: Vec<String> = Vec::new();
+    if dir.exists() && dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                if entry.path().is_file() {
+                    files.push(entry.file_name().to_string_lossy().to_string());
+                }
+            }
+        }
+        files.sort();
+    }
+    Ok(files)
+}
+
+#[tauri::command]
+fn list_system_printers() -> Result<InfoImpresoras, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; $def = (New-Object System.Drawing.Printing.PrinterSettings).PrinterName; $list = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters); [PSCustomObject]@{ defaultPrinter = $def; printers = $list } | ConvertTo-Json -Compress";
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("No se pudo consultar impresoras: {}", e))?;
+        if !output.status.success() {
+            return Ok(InfoImpresoras {
+                default_printer: String::new(),
+                printers: Vec::new(),
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let val: serde_json::Value =
+            serde_json::from_str(stdout.trim()).unwrap_or(serde_json::Value::Null);
+        let default_printer = val
+            .get("defaultPrinter")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let printers = val
+            .get("printers")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Ok(InfoImpresoras {
+            default_printer,
+            printers,
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(InfoImpresoras {
+            default_printer: String::new(),
+            printers: Vec::new(),
+        })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1453,7 +1710,9 @@ pub fn run() {
             load_persistent_config,
             save_persistent_config,
             copy_reviewed_folder,
-            save_excel_report
+            save_excel_report,
+            list_folder_files,
+            list_system_printers
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

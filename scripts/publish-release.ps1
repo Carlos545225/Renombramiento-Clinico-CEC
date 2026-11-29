@@ -15,6 +15,7 @@ $env:PATH = "C:\Program Files\nodejs;C:\node;C:\Users\facturacion\AppData\Local\
 $repoSlug = "Carlos545225/Renombramiento-Clinico-CEC"
 $pkgPath = "$projectRoot\package.json"
 $tauriPath = "$projectRoot\src-tauri\tauri.conf.json"
+$cargoPath = "$projectRoot\src-tauri\Cargo.toml"
 
 # 1. Determinar nueva version semantica
 $pkgRaw = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8)
@@ -26,11 +27,25 @@ if ($InitialRelease) {
 } elseif ($Version.Trim()) {
   $targetVer = $Version.Trim().TrimStart('v', 'V')
 } else {
-  $parts = $currentVer.Split('.')
-  $maj = [int]$parts[0]
-  $min = if ($parts.Length -gt 1) { [int]$parts[1] } else { 0 }
-  $pat = if ($parts.Length -gt 2) { [int]$parts[2] } else { 0 }
-  $targetVer = "$maj.$min.$($pat + 1)"
+  $alreadyReleased = $false
+  if (Test-Path "$projectRoot\.git") {
+    $existingCommit = & git log --fixed-strings --grep="chore(release): v$currentVer " -n 1 --pretty=%H 2>$null
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace(($existingCommit -join ""))) {
+      $alreadyReleased = $true
+    }
+  } else {
+    $alreadyReleased = $true
+  }
+
+  if (-not $alreadyReleased) {
+    $targetVer = $currentVer
+  } else {
+    $parts = $currentVer.Split('.')
+    $maj = [int]$parts[0]
+    $min = if ($parts.Length -gt 1) { [int]$parts[1] } else { 0 }
+    $pat = if ($parts.Length -gt 2) { [int]$parts[2] } else { 0 }
+    $targetVer = "$maj.$min.$($pat + 1)"
+  }
 }
 
 if (-not $Notas.Trim()) {
@@ -41,7 +56,7 @@ Write-Host "====================================================================
 Write-Host "  PUBLICANDO VERSION v$targetVer -> GitHub ($repoSlug)" -ForegroundColor Cyan
 Write-Host "============================================================================" -ForegroundColor Cyan
 
-# 2. Actualizar version en package.json y tauri.conf.json
+# 2. Actualizar version en package.json, tauri.conf.json y Cargo.toml
 $pkgRawUpdated = [regex]::Replace($pkgRaw, '"version"\s*:\s*"[^"]+"', "`"version`": `"$targetVer`"", 1)
 [System.IO.File]::WriteAllText($pkgPath, $pkgRawUpdated, (New-Object System.Text.UTF8Encoding($false)))
 
@@ -49,6 +64,12 @@ if (Test-Path $tauriPath) {
   $tauriRaw = [System.IO.File]::ReadAllText($tauriPath, [System.Text.Encoding]::UTF8)
   $tauriUpdated = [regex]::Replace($tauriRaw, '"version"\s*:\s*"[^"]+"', "`"version`": `"$targetVer`"", 1)
   [System.IO.File]::WriteAllText($tauriPath, $tauriUpdated, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+if (Test-Path $cargoPath) {
+  $cargoRaw = [System.IO.File]::ReadAllText($cargoPath, [System.Text.Encoding]::UTF8)
+  $cargoUpdated = [regex]::Replace($cargoRaw, '(?m)^version\s*=\s*"[^"]+"', "version = `"$targetVer`"", 1)
+  [System.IO.File]::WriteAllText($cargoPath, $cargoUpdated, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # 3. Compilar y verificar el .exe autonomo

@@ -28,8 +28,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Carlos Eduardo Correa Baloco")]
 [assembly: AssemblyProduct("Renombramiento Clínico CEC")]
 [assembly: AssemblyCopyright("Copyright © Carlos Eduardo Correa Baloco")]
-[assembly: AssemblyVersion("1.0.6.0")]
-[assembly: AssemblyFileVersion("1.0.6.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace CecDesktopHost
 {
@@ -98,7 +98,7 @@ namespace CecDesktopHost
 
     internal static class Program
     {
-        public const string AppVersion = "1.0.6";
+        public const string AppVersion = "1.1.0";
         public const string GithubRepoSlug = "Carlos545225/Renombramiento-Clinico-CEC";
         public static volatile bool JustUpdated = false;
         private static string RuntimeBinDir;
@@ -513,6 +513,57 @@ namespace CecDesktopHost
                         string prnResp = wc.DownloadString(baseUrl + "/__cec_fs/printers");
                         if (!prnResp.Contains("printers"))
                             throw new InvalidOperationException("Fallo en /printers");
+
+                        // 7. Probar renombrado seguro en 2 fases para multiples XML sin sobrescritura cruzada
+                        string multiXmlDir = Path.Combine(srcMain, "SOAT", "FC729402");
+                        Directory.CreateDirectory(multiXmlDir);
+                        File.WriteAllText(Path.Combine(multiXmlDir, "a.xml"), "<A/>", Encoding.UTF8);
+                        File.WriteAllText(Path.Combine(multiXmlDir, "b.xml"), "<B/>", Encoding.UTF8);
+                        File.WriteAllText(Path.Combine(multiXmlDir, "FC729402_2.xml"), "<C/>", Encoding.UTF8);
+                        File.WriteAllBytes(Path.Combine(multiXmlDir, "doc.pdf"), dummyPdf);
+                        File.WriteAllBytes(Path.Combine(multiXmlDir, "doc_2.pdf"), dummyPdf);
+
+                        wc.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
+                        string scanMulti = wc.UploadString(baseUrl + "/__cec_fs/scan", json.Serialize(new Dictionary<string, object> {
+                            { "rootDir", multiXmlDir },
+                            { "prefix", "FVS" },
+                            { "nit", "830510991" },
+                            { "mask", "{PREFIJO}_{NIT}_{FACTURA}.pdf" },
+                            { "fomagName", "" },
+                            { "allowedPrefixes", new[] { "FVS" } },
+                            { "pdxList", new[] { "doc" } },
+                            { "pdeList", new string[0] },
+                            { "crcList", new[] { "doc_2" } },
+                            { "opfList", new string[0] },
+                            { "xmlMode", "FC" }
+                        }));
+                        var scanMultiObj = json.DeserializeObject(scanMulti) as Dictionary<string, object>;
+                        var multiItems = scanMultiObj["items"] as object[];
+                        var itemMulti = multiItems[0] as Dictionary<string, object>;
+                        var pdxMulti = itemMulti["archivosPdxOrdenados"] as object[];
+                        var crcMulti = itemMulti["archivosCrcOrdenados"] as object[];
+                        if (pdxMulti == null || pdxMulti.Length != 1 || Convert.ToString(pdxMulti[0]) != "doc.pdf" ||
+                            crcMulti == null || crcMulti.Length != 1 || Convert.ToString(crcMulti[0]) != "doc_2.pdf")
+                        {
+                            throw new InvalidOperationException("Fallo en prioridad por especificidad: " + scanMulti);
+                        }
+
+                        wc.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
+                        wc.UploadString(baseUrl + "/__cec_fs/rename", json.Serialize(new Dictionary<string, object> {
+                            { "item", itemMulti },
+                            { "fomagActive", false },
+                            { "xmlRenames", new[] {
+                                new Dictionary<string, object> { { "origName", "FC729402_2.xml" }, { "targetName", "FC729402_3.xml" } },
+                                new Dictionary<string, object> { { "origName", "a.xml" }, { "targetName", "FC729402.xml" } },
+                                new Dictionary<string, object> { { "origName", "b.xml" }, { "targetName", "FC729402_2.xml" } }
+                            }}
+                        }));
+                        if (File.ReadAllText(Path.Combine(multiXmlDir, "FC729402.xml"), Encoding.UTF8) != "<A/>" ||
+                            File.ReadAllText(Path.Combine(multiXmlDir, "FC729402_2.xml"), Encoding.UTF8) != "<B/>" ||
+                            File.ReadAllText(Path.Combine(multiXmlDir, "FC729402_3.xml"), Encoding.UTF8) != "<C/>")
+                        {
+                            throw new InvalidOperationException("Fallo en renombrado 2-fases de multiples XML.");
+                        }
                     }
 
                     string msg = "SELF_TEST_OK:PORT=" + srv.Port + ";ALL_ENDPOINTS_VERIFIED";
@@ -545,6 +596,7 @@ namespace CecDesktopHost
         private readonly Control _uiInvoker;
         private readonly bool _preferFixedPort;
         private volatile bool _running;
+        private static readonly object ConfigLock = new object();
         public int Port { get; private set; }
 
         private static readonly Regex RxExactFolder = new Regex(@"^FC\d+$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -917,44 +969,51 @@ namespace CecDesktopHost
                     if (method == "GET")
                     {
                         Dictionary<string, object> best = null;
-                        long bestTs = -1;
-                        foreach (string d in dirs)
+                        lock (ConfigLock)
                         {
-                            foreach (var cand in new[] {
-                                ReadCandidateJson(Path.Combine(d, "parametrizacion.json")),
-                                ReadCandidateJson(Path.Combine(d, "parametrizacion.json.bak"))
-                            })
+                            long bestTs = -1;
+                            foreach (string d in dirs)
                             {
-                                if (cand == null) continue;
-                                long ts = 0;
-                                object tsObj;
-                                if (cand.TryGetValue("actualizadoEn", out tsObj) && tsObj != null)
+                                foreach (var cand in new[] {
+                                    ReadCandidateJson(Path.Combine(d, "parametrizacion.json")),
+                                    ReadCandidateJson(Path.Combine(d, "parametrizacion.json.bak"))
+                                })
                                 {
-                                    long.TryParse(Convert.ToString(tsObj), out ts);
+                                    if (cand == null) continue;
+                                    long ts = 0;
+                                    object tsObj;
+                                    if (cand.TryGetValue("actualizadoEn", out tsObj) && tsObj != null)
+                                    {
+                                        long.TryParse(Convert.ToString(tsObj), out ts);
+                                    }
+                                    if (best == null || ts > bestTs)
+                                    {
+                                        best = cand;
+                                        bestTs = ts;
+                                    }
                                 }
-                                if (best == null || ts > bestTs)
+                            }
+
+                            if (best != null)
+                            {
+                                string fomagPath = GetStr(best, "archivoFomagRuta").Trim();
+                                if (string.IsNullOrEmpty(fomagPath) || !File.Exists(fomagPath))
                                 {
-                                    best = cand;
-                                    bestTs = ts;
+                                    foreach (string d in dirs)
+                                    {
+                                        string cf = Path.Combine(d, "fomag_permanente.pdf");
+                                        if (File.Exists(cf)) { best["archivoFomagRuta"] = cf; break; }
+                                    }
+                                }
+                                foreach (string d in dirs)
+                                {
+                                    try { WriteAtomicJson(d, best); } catch { }
                                 }
                             }
                         }
 
                         if (best != null)
                         {
-                            string fomagPath = GetStr(best, "archivoFomagRuta").Trim();
-                            if (string.IsNullOrEmpty(fomagPath) || !File.Exists(fomagPath))
-                            {
-                                foreach (string d in dirs)
-                                {
-                                    string cf = Path.Combine(d, "fomag_permanente.pdf");
-                                    if (File.Exists(cf)) { best["archivoFomagRuta"] = cf; break; }
-                                }
-                            }
-                            foreach (string d in dirs)
-                            {
-                                try { WriteAtomicJson(d, best); } catch { }
-                            }
                             WriteJson(ns, 200, best);
                         }
                         else
@@ -977,57 +1036,61 @@ namespace CecDesktopHost
                             byte[] decoded = Convert.FromBase64String(cleanB64);
                             if (decoded.Length > 32) fomagBytes = decoded;
                         }
-                        else if (!string.IsNullOrEmpty(fomagSavedPath) && File.Exists(fomagSavedPath))
-                        {
-                            try { fomagBytes = File.ReadAllBytes(fomagSavedPath); } catch { }
-                        }
 
-                        if (fomagBytes != null)
+                        string lastPath = "";
+                        lock (ConfigLock)
                         {
+                            if (fomagBytes == null && !string.IsNullOrEmpty(fomagSavedPath) && File.Exists(fomagSavedPath))
+                            {
+                                try { fomagBytes = File.ReadAllBytes(fomagSavedPath); } catch { }
+                            }
+
+                            if (fomagBytes != null)
+                            {
+                                foreach (string d in dirs)
+                                {
+                                    try
+                                    {
+                                        Directory.CreateDirectory(d);
+                                        string dstPdf = Path.Combine(d, "fomag_permanente.pdf");
+                                        string tmpPdf = Path.Combine(d, "fomag_" + Guid.NewGuid().ToString("N") + ".tmp");
+                                        File.WriteAllBytes(tmpPdf, fomagBytes);
+                                        if (File.Exists(dstPdf)) File.Delete(dstPdf);
+                                        File.Move(tmpPdf, dstPdf);
+                                        fomagSavedPath = dstPdf;
+                                    }
+                                    catch { }
+                                }
+                            }
+                            else if (string.IsNullOrEmpty(fomagSavedPath) || !File.Exists(fomagSavedPath))
+                            {
+                                foreach (string d in dirs)
+                                {
+                                    string ex = Path.Combine(d, "fomag_permanente.pdf");
+                                    if (File.Exists(ex)) { fomagSavedPath = ex; break; }
+                                }
+                            }
+
+                            body["archivoFomagRuta"] = fomagSavedPath ?? "";
+                            body["archivoFomagBase64"] = "";
+                            if (!body.ContainsKey("actualizadoEn"))
+                            {
+                                body["actualizadoEn"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            }
+
+                            int savedCount = 0;
                             foreach (string d in dirs)
                             {
                                 try
                                 {
-                                    Directory.CreateDirectory(d);
-                                    string dstPdf = Path.Combine(d, "fomag_permanente.pdf");
-                                    string tmpPdf = Path.Combine(d, "fomag_" + Guid.NewGuid().ToString("N") + ".tmp");
-                                    File.WriteAllBytes(tmpPdf, fomagBytes);
-                                    if (File.Exists(dstPdf)) File.Delete(dstPdf);
-                                    File.Move(tmpPdf, dstPdf);
-                                    fomagSavedPath = dstPdf;
+                                    WriteAtomicJson(d, body);
+                                    lastPath = Path.Combine(d, "parametrizacion.json");
+                                    savedCount++;
                                 }
                                 catch { }
                             }
+                            if (savedCount == 0) throw new IOException("No fue posible guardar la parametrización en disco.");
                         }
-                        else if (string.IsNullOrEmpty(fomagSavedPath) || !File.Exists(fomagSavedPath))
-                        {
-                            foreach (string d in dirs)
-                            {
-                                string ex = Path.Combine(d, "fomag_permanente.pdf");
-                                if (File.Exists(ex)) { fomagSavedPath = ex; break; }
-                            }
-                        }
-
-                        body["archivoFomagRuta"] = fomagSavedPath ?? "";
-                        body["archivoFomagBase64"] = "";
-                        if (!body.ContainsKey("actualizadoEn"))
-                        {
-                            body["actualizadoEn"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        }
-
-                        int savedCount = 0;
-                        string lastPath = "";
-                        foreach (string d in dirs)
-                        {
-                            try
-                            {
-                                WriteAtomicJson(d, body);
-                                lastPath = Path.Combine(d, "parametrizacion.json");
-                                savedCount++;
-                            }
-                            catch { }
-                        }
-                        if (savedCount == 0) throw new IOException("No fue posible guardar la parametrización en disco.");
 
                         WriteJson(ns, 200, new Dictionary<string, object> {
                             { "ok", true },
@@ -1221,6 +1284,7 @@ namespace CecDesktopHost
                     object xmlRenObj;
                     if (body.TryGetValue("xmlRenames", out xmlRenObj) && xmlRenObj is IEnumerable && !string.IsNullOrWhiteSpace(carpeta))
                     {
+                        var paresXml = new List<KeyValuePair<string, string>>();
                         foreach (object entry in (IEnumerable)xmlRenObj)
                         {
                             var d = entry as Dictionary<string, object>;
@@ -1229,9 +1293,39 @@ namespace CecDesktopHost
                             string tName = GetStr(d, "targetName").Trim();
                             if (string.IsNullOrEmpty(oName) || string.IsNullOrEmpty(tName) || oName == tName) continue;
                             string srcXml = Path.Combine(carpeta, oName);
-                            string dstXml = Path.Combine(carpeta, tName);
                             if (!File.Exists(srcXml)) throw new FileNotFoundException("No se encontró el archivo XML: " + srcXml);
-                            SafeMoveOrRename(srcXml, dstXml, carpeta, ".xml");
+                            paresXml.Add(new KeyValuePair<string, string>(srcXml, Path.Combine(carpeta, tName)));
+                        }
+
+                        var tempsXml = new List<string[]>();
+                        try
+                        {
+                            for (int xi = 0; xi < paresXml.Count; xi++)
+                            {
+                                string srcX = paresXml[xi].Key;
+                                string dstX = paresXml[xi].Value;
+                                string tmpX = Path.Combine(carpeta, "__cec_tmp_xml_" + Guid.NewGuid().ToString("N") + ".xml");
+                                File.Move(srcX, tmpX);
+                                tempsXml.Add(new[] { srcX, tmpX, dstX });
+                            }
+                        }
+                        catch
+                        {
+                            foreach (var t in tempsXml)
+                            {
+                                try
+                                {
+                                    if (File.Exists(t[1]) && !File.Exists(t[0])) File.Move(t[1], t[0]);
+                                }
+                                catch { }
+                            }
+                            throw;
+                        }
+
+                        foreach (var t in tempsXml)
+                        {
+                            if (File.Exists(t[2])) File.Delete(t[2]);
+                            File.Move(t[1], t[2]);
                             xmlRenombrado = true;
                         }
                     }
@@ -1651,6 +1745,74 @@ namespace CecDesktopHost
             return output;
         }
 
+        private static List<string>[] ResolveFourGroups(
+            List<string> files,
+            List<string> pdxList,
+            List<string> pdeList,
+            List<string> crcList,
+            List<string> opfList,
+            List<string> excludedBase,
+            string invoice,
+            string nit,
+            string prefix)
+        {
+            var listas = new[] { pdxList, pdeList, crcList, opfList };
+            var exBaseSet = new HashSet<string>(
+                excludedBase.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim().ToUpperInvariant()),
+                StringComparer.OrdinalIgnoreCase
+            );
+            var exactosPorGrupo = new HashSet<string>[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (listas[i] != null)
+                {
+                    foreach (string f in files)
+                    {
+                        string up = f.Trim().ToUpperInvariant();
+                        if (exBaseSet.Contains(up) ||
+                            ((up.StartsWith("PDX_") || up.StartsWith("PDE_") || up.StartsWith("CRC_") || up.StartsWith("OPF_") || up.StartsWith("LDP_")) && up.EndsWith(".PDF")))
+                        {
+                            continue;
+                        }
+                        foreach (string entry in listas[i])
+                        {
+                            if (string.IsNullOrWhiteSpace(entry)) continue;
+                            int? ord = GetPdxSuffixOrder(f, entry, invoice, nit, prefix);
+                            if (ord.HasValue && ord.Value == -1)
+                            {
+                                set.Add(up);
+                                break;
+                            }
+                        }
+                    }
+                }
+                exactosPorGrupo[i] = set;
+            }
+
+            var yaTomados = new List<string>();
+            var resultados = new List<string>[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var exGrupo = new List<string>(excludedBase);
+                exGrupo.AddRange(yaTomados);
+                for (int j = i + 1; j < 4; j++)
+                {
+                    foreach (string up in exactosPorGrupo[j])
+                    {
+                        if (!exactosPorGrupo[i].Contains(up))
+                        {
+                            exGrupo.Add(up);
+                        }
+                    }
+                }
+                var res = ResolvePdxOrdered(files, listas[i], exGrupo, invoice, nit, prefix);
+                resultados[i] = res;
+                yaTomados.AddRange(res);
+            }
+            return resultados;
+        }
+
         private static string BuildXmlName(string modoXml, string nit, string invoice, int extraIdx)
         {
             string baseName = modoXml == "XML_NIT_FC"
@@ -1796,13 +1958,11 @@ namespace CecDesktopHost
                     archPdxEx ?? "", archPdeEx ?? "", archCrcEx ?? "", archOpfEx ?? "",
                     nombreLdpObj, fomagName
                 };
-                var pdxOrd = ResolvePdxOrdered(archivos, pdxList, excluidosBase, codigoCarpeta, nit, prefijo);
-                var exPde = new List<string>(excluidosBase); exPde.AddRange(pdxOrd);
-                var pdeOrd = ResolvePdxOrdered(archivos, pdeList, exPde, codigoCarpeta, nit, prefijo);
-                var exCrc = new List<string>(exPde); exCrc.AddRange(pdeOrd);
-                var crcOrd = ResolvePdxOrdered(archivos, crcList, exCrc, codigoCarpeta, nit, prefijo);
-                var exOpf = new List<string>(exCrc); exOpf.AddRange(crcOrd);
-                var opfOrd = ResolvePdxOrdered(archivos, opfList, exOpf, codigoCarpeta, nit, prefijo);
+                var gruposOrd = ResolveFourGroups(archivos, pdxList, pdeList, crcList, opfList, excluidosBase, codigoCarpeta, nit, prefijo);
+                var pdxOrd = gruposOrd[0];
+                var pdeOrd = gruposOrd[1];
+                var crcOrd = gruposOrd[2];
+                var opfOrd = gruposOrd[3];
 
                 var xmlEnCarpeta = archivos.Where(n => n.Trim().EndsWith(".xml", StringComparison.OrdinalIgnoreCase)).ToList();
                 var planXml = PlanXmlFolder(xmlEnCarpeta, modoXml, nit, codigoCarpeta);
@@ -1926,13 +2086,11 @@ namespace CecDesktopHost
                         archPdxEx ?? "", archPdeEx ?? "", archCrcEx ?? "", archOpfEx ?? "",
                         nombreLdpFac, fomagName
                     };
-                    var pdxOrd = ResolvePdxOrdered(archivos, pdxFac, exPlano, codigoExacto, nit, prefijo);
-                    var exPde = new List<string>(exPlano); exPde.AddRange(pdxOrd);
-                    var pdeOrd = ResolvePdxOrdered(archivos, pdeFac, exPde, codigoExacto, nit, prefijo);
-                    var exCrc = new List<string>(exPde); exCrc.AddRange(pdeOrd);
-                    var crcOrd = ResolvePdxOrdered(archivos, crcFac, exCrc, codigoExacto, nit, prefijo);
-                    var exOpf = new List<string>(exCrc); exOpf.AddRange(crcOrd);
-                    var opfOrd = ResolvePdxOrdered(archivos, opfFac, exOpf, codigoExacto, nit, prefijo);
+                    var gruposPlano = ResolveFourGroups(archivos, pdxFac, pdeFac, crcFac, opfFac, exPlano, codigoExacto, nit, prefijo);
+                    var pdxOrd = gruposPlano[0];
+                    var pdeOrd = gruposPlano[1];
+                    var crcOrd = gruposPlano[2];
+                    var opfOrd = gruposPlano[3];
 
                     resultados.Add(new Dictionary<string, object> {
                         { "id", "node-" + dirActual + "-" + nombreArch },

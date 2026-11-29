@@ -81,7 +81,7 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
   const todasMarcadas = totalVisibles > 0 && cantidadMarcadas === totalVisibles;
   const algunasMarcadas = cantidadMarcadas > 0 && !todasMarcadas;
 
-  const renderIndicadorEstado = (estado: EstadoProcesamiento) => {
+  const renderIndicadorEstado = (estado: EstadoProcesamiento, mensajeError?: string) => {
     switch (estado) {
       case 'PROCESANDO':
         return (
@@ -103,7 +103,10 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
         );
       case 'ERROR':
         return (
-          <span className="w-6 h-6 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-200 dark:border-rose-800 shrink-0">
+          <span
+            title={mensajeError || 'Error al procesar esta carpeta'}
+            className="w-6 h-6 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-200 dark:border-rose-800 shrink-0"
+          >
             <AlertCircle className="w-3.5 h-3.5" />
           </span>
         );
@@ -414,7 +417,7 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
                         {checkFacturaActivo && <Check className="w-3 h-3 stroke-[2.75]" />}
                       </button>
 
-                      {renderIndicadorEstado(item.estado)}
+                      {renderIndicadorEstado(item.estado, item.mensajeError)}
 
                       <div className="min-w-0">
                         <button
@@ -625,6 +628,17 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
                                   .join(', ')}`}
                           </span>
                         </button>
+                      </div>
+                    )}
+
+                    {/* Detalle de error si falló el procesamiento de esta carpeta */}
+                    {item.estado === 'ERROR' && item.mensajeError && (
+                      <div
+                        title={item.mensajeError}
+                        className="flex items-start gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-[11px] font-sans"
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="break-words line-clamp-2">{item.mensajeError}</span>
                       </div>
                     )}
                   </div>

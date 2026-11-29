@@ -104,42 +104,49 @@ export const PdxListEditor = forwardRef<PdxListEditorHandle, PdxListEditorProps>
       ? onCambiarListaCrc
       : onCambiarListaOpf;
 
+  const consolidarListaActiva = (): { lista: string[]; cambio: boolean } => {
+    const copiaActiva = [...listaActual];
+    let cambio = false;
+
+    // 1. Si había una fila en modo edición sin pulsar el check, aplicarla
+    if (indiceEditando !== null && indiceEditando < copiaActiva.length) {
+      const editadoNorm = normalizarEntradaListaPdx(valorEditando);
+      if (editadoNorm) {
+        const dup = copiaActiva.some(
+          (item, i) => i !== indiceEditando && item.toLowerCase() === editadoNorm.toLowerCase()
+        );
+        if (!dup && copiaActiva[indiceEditando] !== editadoNorm) {
+          copiaActiva[indiceEditando] = editadoNorm;
+          cambio = true;
+        }
+      }
+    }
+
+    // 2. Si el usuario escribió un archivo/patrón en la caja de texto, incorporarlo
+    if (entrada.trim()) {
+      const fragmentos = entrada
+        .split(/[\n,;]+/)
+        .map((f) => normalizarEntradaListaPdx(f))
+        .filter(Boolean);
+      const existentes = new Set(copiaActiva.map((n) => n.toLowerCase()));
+      for (const frag of fragmentos) {
+        if (!existentes.has(frag.toLowerCase())) {
+          existentes.add(frag.toLowerCase());
+          copiaActiva.push(frag);
+          cambio = true;
+        }
+      }
+    }
+
+    setEntrada('');
+    setIndiceEditando(null);
+    setValorEditando('');
+    return { lista: copiaActiva, cambio };
+  };
+
   useImperativeHandle(ref, () => ({
     obtenerListasConsolidadas: () => {
-      let copiaActiva = [...listaActual];
-
-      // 1. Si había una fila en modo edición sin pulsar el check, aplicarla
-      if (indiceEditando !== null && indiceEditando < copiaActiva.length) {
-        const editadoNorm = normalizarEntradaListaPdx(valorEditando);
-        if (editadoNorm) {
-          const dup = copiaActiva.some(
-            (item, i) => i !== indiceEditando && item.toLowerCase() === editadoNorm.toLowerCase()
-          );
-          if (!dup) {
-            copiaActiva[indiceEditando] = editadoNorm;
-          }
-        }
-      }
-
-      // 2. Si el usuario escribió un archivo/patrón en la caja de texto y pulsó "Guardar"
-      // directamente sin pulsar "+ Añadir", incorporarlo automáticamente
-      if (entrada.trim()) {
-        const fragmentos = entrada
-          .split(/[\n,;]+/)
-          .map((f) => normalizarEntradaListaPdx(f))
-          .filter(Boolean);
-        const existentes = new Set(copiaActiva.map((n) => n.toLowerCase()));
-        for (const frag of fragmentos) {
-          if (!existentes.has(frag.toLowerCase())) {
-            existentes.add(frag.toLowerCase());
-            copiaActiva.push(frag);
-          }
-        }
-      }
-
-      setEntrada('');
-      setIndiceEditando(null);
-      setValorEditando('');
+      const { lista: copiaActiva } = consolidarListaActiva();
 
       return {
         listaNombresPdx: tipoActivo === 'PDX' ? copiaActiva : listaNombresPdx,
@@ -275,14 +282,11 @@ export const PdxListEditor = forwardRef<PdxListEditorHandle, PdxListEditorProps>
           compacto
           valorActivo={tipoActivo}
           onChange={(v) => {
-            if (indiceEditando !== null) {
-              guardarEdicion(indiceEditando);
-            }
-            if (entrada.trim()) {
-              agregarEntradas();
+            const { lista, cambio } = consolidarListaActiva();
+            if (cambio) {
+              onCambiarActual(lista);
             }
             setTipoActivo(v as TipoConsolidadoClinico);
-            setIndiceEditando(null);
           }}
           opciones={[
             { valor: 'PDX', etiqueta: 'PDX', contador: listaNombresPdx.length },

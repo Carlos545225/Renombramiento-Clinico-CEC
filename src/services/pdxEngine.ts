@@ -179,12 +179,12 @@ export function esConsolidadoPdxPrevio(
 
   const prefijoPatron = tipo ? escaparRegex(tipo) : '(?:PDX|PDE|CRC|OPF|LDP)';
 
-  if (codigoFactura) {
+  if (codigoFactura && codigoFactura.trim()) {
     const rxFactura = new RegExp(
       `^${prefijoPatron}_.*${escaparRegex(codigoFactura.trim())}\\.pdf$`,
       'i'
     );
-    if (rxFactura.test(limpio)) return true;
+    return rxFactura.test(limpio);
   }
   return new RegExp(`^${prefijoPatron}_[^\\\\/]+\\.pdf$`, 'i').test(limpio);
 }
@@ -327,6 +327,89 @@ export function resolverArchivosPdxEnOrden(
   }
 
   return secuenciaFinal;
+}
+
+export interface ListasConsolidadosEntrada {
+  pdx: string[];
+  pde: string[];
+  crc: string[];
+  opf: string[];
+}
+
+export interface ResultadoGruposConsolidados {
+  pdx: string[];
+  pde: string[];
+  crc: string[];
+  opf: string[];
+}
+
+/**
+ * Resuelve PDX, PDE, CRC y OPF priorizando coincidencia exacta (orden === -1)
+ * sobre coincidencia por sufijo numérico, y preservando el orden PDX -> PDE -> CRC -> OPF en empates.
+ */
+export function resolverGruposConsolidadosEnOrden(
+  nombresEnCarpeta: string[],
+  listas: ListasConsolidadosEntrada,
+  archivosExcluidos: string[] = [],
+  contexto?: ContextoVariablesConsolidado
+): ResultadoGruposConsolidados {
+  const claves: ('pdx' | 'pde' | 'crc' | 'opf')[] = ['pdx', 'pde', 'crc', 'opf'];
+  const excluidosUpper = new Set(
+    archivosExcluidos.filter(Boolean).map((n) => n.trim().toUpperCase())
+  );
+
+  const exactosPorGrupo: Record<'pdx' | 'pde' | 'crc' | 'opf', Set<string>> = {
+    pdx: new Set(),
+    pde: new Set(),
+    crc: new Set(),
+    opf: new Set(),
+  };
+
+  for (const clave of claves) {
+    const lista = listas[clave] || [];
+    for (const archivo of nombresEnCarpeta) {
+      const up = archivo.trim().toUpperCase();
+      if (excluidosUpper.has(up) || esConsolidadoPdxPrevio(archivo)) continue;
+      for (const patron of lista) {
+        if (!patron || !patron.trim()) continue;
+        if (obtenerOrdenSufijoPdx(archivo, patron, contexto) === -1) {
+          exactosPorGrupo[clave].add(up);
+          break;
+        }
+      }
+    }
+  }
+
+  const yaTomados: string[] = [];
+  const salida: ResultadoGruposConsolidados = {
+    pdx: [],
+    pde: [],
+    crc: [],
+    opf: [],
+  };
+
+  for (let i = 0; i < claves.length; i++) {
+    const clave = claves[i];
+    const exactosPropios = exactosPorGrupo[clave];
+    const exactosPosteriores: string[] = [];
+    for (let j = i + 1; j < claves.length; j++) {
+      for (const archUp of exactosPorGrupo[claves[j]]) {
+        if (!exactosPropios.has(archUp)) {
+          exactosPosteriores.push(archUp);
+        }
+      }
+    }
+    const resueltos = resolverArchivosPdxEnOrden(
+      nombresEnCarpeta,
+      listas[clave] || [],
+      [...archivosExcluidos, ...yaTomados, ...exactosPosteriores],
+      contexto
+    );
+    salida[clave] = resueltos;
+    yaTomados.push(...resueltos);
+  }
+
+  return salida;
 }
 
 /**

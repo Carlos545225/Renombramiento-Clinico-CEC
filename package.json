@@ -1,13 +1,14 @@
 {
   "name": "renombramiento-cec",
   "private": true,
-  "version": "1.0.6",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-exe.ps1",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/publish-release.ps1",
+    "test": "node scripts/run-tests.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

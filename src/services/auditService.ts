@@ -116,6 +116,17 @@ function detectarListaParametrizadaCoincidente(
     { tipo: 'OPF', lista: opciones.listaNombresOpf || [] },
   ];
 
+  // 1ra pasada: coincidencia exacta tiene prioridad sin importar el orden del grupo
+  for (const grupo of grupos) {
+    for (const patron of grupo.lista) {
+      if (!patron || !patron.trim()) continue;
+      if (obtenerOrdenSufijoPdx(nombreArchivo, patron, contexto) === -1) {
+        return grupo.tipo;
+      }
+    }
+  }
+
+  // 2da pasada: coincidencia por sufijo numérico
   for (const grupo of grupos) {
     for (const patron of grupo.lista) {
       if (!patron || !patron.trim()) continue;

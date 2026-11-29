@@ -208,6 +208,65 @@ export function cecWindowsFsBridge(): Plugin {
     return salida;
   };
 
+  const resolverCuatroGrupos = (
+    archivos: string[],
+    pdxList: string[],
+    pdeList: string[],
+    crcList: string[],
+    opfList: string[],
+    excluidosBase: string[],
+    factura: string,
+    nit: string,
+    prefijo: string
+  ) => {
+    const listas = [pdxList, pdeList, crcList, opfList];
+    const exBaseSet = new Set(excluidosBase.filter(Boolean).map((x) => x.trim().toUpperCase()));
+    const exactosPorGrupo = listas.map((lista) => {
+      const set = new Set<string>();
+      for (const arch of archivos) {
+        const up = arch.trim().toUpperCase();
+        if (exBaseSet.has(up) || /^(?:PDX|PDE|CRC|OPF|LDP)_[^\\/]+\.PDF$/i.test(up)) continue;
+        for (const entrada of lista) {
+          if (!entrada || !entrada.trim()) continue;
+          if (obtenerOrdenSufijoPdx(arch, entrada, factura, nit, prefijo) === -1) {
+            set.add(up);
+            break;
+          }
+        }
+      }
+      return set;
+    });
+
+    const yaTomados: string[] = [];
+    const resultados: string[][] = [[], [], [], []];
+    for (let i = 0; i < 4; i++) {
+      const propios = exactosPorGrupo[i];
+      const exactosPosteriores: string[] = [];
+      for (let j = i + 1; j < 4; j++) {
+        for (const up of exactosPorGrupo[j]) {
+          if (!propios.has(up)) exactosPosteriores.push(up);
+        }
+      }
+      const resGrupo = resolverPdxEnOrden(
+        archivos,
+        listas[i],
+        [...excluidosBase, ...yaTomados, ...exactosPosteriores],
+        factura,
+        nit,
+        prefijo
+      );
+      resultados[i] = resGrupo;
+      yaTomados.push(...resGrupo);
+    }
+
+    return {
+      archivosPdxOrdenados: resultados[0],
+      archivosPdeOrdenados: resultados[1],
+      archivosCrcOrdenados: resultados[2],
+      archivosOpfOrdenados: resultados[3],
+    };
+  };
+
   const formatearBytes = (bytes: number): string => {
     if (!bytes) return "0 B";
     const k = 1024;
@@ -358,39 +417,18 @@ export function cecWindowsFsBridge(): Plugin {
         nombreLdpObjetivo,
         fomagName,
       ];
-      const archivosPdxOrdenados = resolverPdxEnOrden(
+      const {
+        archivosPdxOrdenados,
+        archivosPdeOrdenados,
+        archivosCrcOrdenados,
+        archivosOpfOrdenados,
+      } = resolverCuatroGrupos(
         archivos,
         pdxList,
-        excluidosBase,
-        codigoCarpeta,
-        nit,
-        prefijo
-      );
-      const archivosPdeOrdenados = resolverPdxEnOrden(
-        archivos,
         pdeList,
-        [...excluidosBase, ...archivosPdxOrdenados],
-        codigoCarpeta,
-        nit,
-        prefijo
-      );
-      const archivosCrcOrdenados = resolverPdxEnOrden(
-        archivos,
         crcList,
-        [...excluidosBase, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-        codigoCarpeta,
-        nit,
-        prefijo
-      );
-      const archivosOpfOrdenados = resolverPdxEnOrden(
-        archivos,
         opfList,
-        [
-          ...excluidosBase,
-          ...archivosPdxOrdenados,
-          ...archivosPdeOrdenados,
-          ...archivosCrcOrdenados,
-        ],
+        excluidosBase,
         codigoCarpeta,
         nit,
         prefijo
@@ -573,39 +611,18 @@ export function cecWindowsFsBridge(): Plugin {
           nombreLdpFac,
           fomagName,
         ];
-        const archivosPdxOrdenados = resolverPdxEnOrden(
+        const {
+          archivosPdxOrdenados,
+          archivosPdeOrdenados,
+          archivosCrcOrdenados,
+          archivosOpfOrdenados,
+        } = resolverCuatroGrupos(
           archivos,
           pdxConFactura,
-          excluidosPlano,
-          codigoExacto,
-          nit,
-          prefijo
-        );
-        const archivosPdeOrdenados = resolverPdxEnOrden(
-          archivos,
           pdeConFactura,
-          [...excluidosPlano, ...archivosPdxOrdenados],
-          codigoExacto,
-          nit,
-          prefijo
-        );
-        const archivosCrcOrdenados = resolverPdxEnOrden(
-          archivos,
           crcConFactura,
-          [...excluidosPlano, ...archivosPdxOrdenados, ...archivosPdeOrdenados],
-          codigoExacto,
-          nit,
-          prefijo
-        );
-        const archivosOpfOrdenados = resolverPdxEnOrden(
-          archivos,
           opfConFactura,
-          [
-            ...excluidosPlano,
-            ...archivosPdxOrdenados,
-            ...archivosPdeOrdenados,
-            ...archivosCrcOrdenados,
-          ],
+          excluidosPlano,
           codigoExacto,
           nit,
           prefijo
@@ -936,7 +953,10 @@ export function cecWindowsFsBridge(): Plugin {
           fs.mkdirSync(dir, { recursive: true });
           const target = path.join(dir, "parametrizacion.json");
           const backup = path.join(dir, "parametrizacion.json.bak");
-          const temp = path.join(dir, `parametrizacion.${Date.now()}.tmp`);
+          const temp = path.join(
+            dir,
+            `parametrizacion.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+          );
           const serializado = JSON.stringify(obj, null, 2);
           fs.writeFileSync(temp, serializado, "utf-8");
           if (fs.existsSync(target)) {
@@ -1037,7 +1057,10 @@ export function cecWindowsFsBridge(): Plugin {
                   fs.mkdirSync(dir, { recursive: true });
                   const destinoPdf = path.join(dir, "fomag_permanente.pdf");
                   if (path.resolve(fomagSavedPath || "") !== path.resolve(destinoPdf)) {
-                    const tmpPdf = path.join(dir, `fomag_${Date.now()}.tmp`);
+                    const tmpPdf = path.join(
+                      dir,
+                      `fomag_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.tmp`
+                    );
                     fs.writeFileSync(tmpPdf, bytesFomag);
                     fs.renameSync(tmpPdf, destinoPdf);
                   }
@@ -1368,7 +1391,10 @@ public static class CecModernFolderDialog {
               }
               fs.renameSync(origPath, targetPath);
             } else if (path.basename(origPath) !== path.basename(targetPath)) {
-              const tmpPdf = path.join(carpeta, `__cec_tmp_${Date.now()}.pdf`);
+              const tmpPdf = path.join(
+                carpeta,
+                `__cec_tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.pdf`
+              );
               fs.renameSync(origPath, tmpPdf);
               fs.renameSync(tmpPdf, targetPath);
             }
@@ -1379,25 +1405,51 @@ public static class CecModernFolderDialog {
             ? (body.xmlRenames as { origName?: string; targetName?: string }[])
             : [];
           if (xmlRenames.length > 0 && carpeta) {
-            for (const xr of xmlRenames) {
-              const origName = String(xr.origName || "").trim();
-              const targetName = String(xr.targetName || "").trim();
-              if (!origName || !targetName || origName === targetName) continue;
-              const srcXml = path.join(carpeta, origName);
-              const dstXml = path.join(carpeta, targetName);
+            const paresPendientes = xmlRenames
+              .map((xr) => ({
+                origName: String(xr.origName || "").trim(),
+                targetName: String(xr.targetName || "").trim(),
+              }))
+              .filter((p) => p.origName && p.targetName && p.origName !== p.targetName);
+
+            for (const p of paresPendientes) {
+              const srcXml = path.join(carpeta, p.origName);
               if (!fs.existsSync(srcXml)) {
                 throw new Error(`No se encontró el archivo XML original: ${srcXml}`);
               }
-              if (srcXml.toLowerCase() === dstXml.toLowerCase()) {
-                const tmpXml = path.join(carpeta, `__cec_tmp_${Date.now()}.xml`);
+            }
+
+            const temporales: { srcXml: string; tmpXml: string; dstXml: string }[] = [];
+            try {
+              for (let idx = 0; idx < paresPendientes.length; idx++) {
+                const p = paresPendientes[idx];
+                const srcXml = path.join(carpeta, p.origName);
+                const dstXml = path.join(carpeta, p.targetName);
+                const tmpXml = path.join(
+                  carpeta,
+                  `__cec_tmp_xml_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}.xml`
+                );
                 fs.renameSync(srcXml, tmpXml);
-                fs.renameSync(tmpXml, dstXml);
-              } else {
-                if (fs.existsSync(dstXml)) {
-                  fs.unlinkSync(dstXml);
-                }
-                fs.renameSync(srcXml, dstXml);
+                temporales.push({ srcXml, tmpXml, dstXml });
               }
+            } catch (phase1Err) {
+              for (const t of temporales) {
+                try {
+                  if (fs.existsSync(t.tmpXml) && !fs.existsSync(t.srcXml)) {
+                    fs.renameSync(t.tmpXml, t.srcXml);
+                  }
+                } catch {
+                  // Mejor esfuerzo en reversión
+                }
+              }
+              throw phase1Err;
+            }
+
+            for (const t of temporales) {
+              if (fs.existsSync(t.dstXml)) {
+                fs.unlinkSync(t.dstXml);
+              }
+              fs.renameSync(t.tmpXml, t.dstXml);
               xmlRenombrado = true;
             }
           }

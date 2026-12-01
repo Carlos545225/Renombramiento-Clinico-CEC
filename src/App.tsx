@@ -67,8 +67,23 @@ import {
   guardarRelacionComoPdf,
   guardarReporteExcelEnCarpetaPrincipal,
   imprimirRelacionEnImpresora,
+  leerArchivosDeCarpeta,
   refrescarArchivosEnCarpetas,
 } from './services/fileService';
+import {
+  reordenarPaginasPdfPde,
+  validarYOrdenarPdeConRips,
+} from './services/pdeRipsValidator';
+import {
+  extraerTextoDePdf,
+  extraerTextoPorPaginasDePdf,
+} from './services/pdfTextExtractor';
+import {
+  clasificarSoportePdeConOllama,
+  consultarEstadoAprovisionamientoOllama,
+  descargarModeloOllama,
+  iniciarAprovisionamientoOllama,
+} from './services/localAiPdeService';
 import {
   auditarArchivosCarpetaFactura,
   resumirAuditoriaLote,
@@ -132,23 +147,19 @@ function recalcularItemConReglas(
   const pdxPendiente =
     opciones.pdxActivo &&
     !item.pdxUnido &&
-    (item.archivosPdxOrdenados?.length || 0) > 0 &&
-    (!item.tienePdxGenerado || opciones.unirConExistentePdx);
+    (item.archivosPdxOrdenados?.length || 0) > 0;
   const pdePendiente =
     opciones.pdeActivo &&
     !item.pdeUnido &&
-    (item.archivosPdeOrdenados?.length || 0) > 0 &&
-    (!item.tienePdeGenerado || opciones.unirConExistentePdx);
+    (item.archivosPdeOrdenados?.length || 0) > 0;
   const crcPendiente =
     opciones.crcActivo &&
     !item.crcUnido &&
-    (item.archivosCrcOrdenados?.length || 0) > 0 &&
-    (!item.tieneCrcGenerado || opciones.unirConExistentePdx);
+    (item.archivosCrcOrdenados?.length || 0) > 0;
   const opfPendiente =
     opciones.opfActivo &&
     !item.opfUnido &&
-    (item.archivosOpfOrdenados?.length || 0) > 0 &&
-    (!item.tieneOpfGenerado || opciones.unirConExistentePdx);
+    (item.archivosOpfOrdenados?.length || 0) > 0;
   const fomagPendiente = opciones.fomagActivo && !item.tieneFomag;
 
   const itemBaseActualizado: ItemFactura = {
@@ -223,6 +234,7 @@ function recalcularItemConReglas(
       listaNombresOpf: opciones.listaNombresOpf || [],
       conservarOriginalesPdx: Boolean(opciones.conservarOriginalesPdx),
       fomagActivo: opciones.fomagActivo,
+      pdeActivo: opciones.pdeActivo,
     }),
   };
 }
@@ -245,6 +257,7 @@ export const App: React.FC = () => {
   const [instalandoUpdate, setInstalandoUpdate] = useState<boolean>(false);
   const [errorUpdate, setErrorUpdate] = useState<string>('');
   const [modalAuditoriaAbierto, setModalAuditoriaAbierto] = useState<boolean>(false);
+  const [mostrarPromptConfigOllama, setMostrarPromptConfigOllama] = useState<boolean>(false);
   const [tabConsolidadoSettings, setTabConsolidadoSettings] =
     useState<TipoConsolidadoClinico>('PDX');
   const [tema, setTema] = useState<'light' | 'dark'>(config.tema || 'light');
@@ -328,6 +341,144 @@ export const App: React.FC = () => {
       montado = false;
     };
   }, []);
+
+  const aplicarOllamaListo = (modeloListo: string, notificar: boolean) => {
+    setConfig((prev) => {
+      if (prev.iaLocalActiva && prev.iaOllamaModelo === modeloListo) {
+        return prev;
+      }
+      const actualizada: ParametrosConfiguracion = {
+        ...prev,
+        iaLocalActiva: true,
+        iaOllamaModelo: modeloListo,
+      };
+      guardarConfiguracion(actualizada);
+      return actualizada;
+    });
+    if (notificar) {
+      emitirAlerta({
+        id: 'ollama-setup',
+        tipo: 'SUCCESS',
+        titulo: 'IA Local (Ollama) lista y activada',
+        descripcion: `Modelo activo: ${modeloListo} (100% local en tu PC).`,
+        duracionMs: 5000,
+      });
+    }
+  };
+
+  // Al abrir el .exe: instala/inicia Ollama en segundo plano (sin quedarse descargando el modelo).
+  // Cuando Ollama está instalado sin modelo, muestra la notificación preguntando si desea configurarlo.
+  useEffect(() => {
+    let montado = true;
+    let temporizador: ReturnType<typeof setTimeout> | null = null;
+    let mostroProgreso = false;
+
+    const verificarProgreso = async (esInicio: boolean) => {
+      const estado = esInicio
+        ? await iniciarAprovisionamientoOllama(
+            config.iaOllamaUrl,
+            config.iaOllamaModelo
+          )
+        : await consultarEstadoAprovisionamientoOllama();
+
+      if (!montado) return;
+
+      if (estado.state === 'ready') {
+        setMostrarPromptConfigOllama(false);
+        aplicarOllamaListo(estado.activeModel || 'qwen2.5:3b', mostroProgreso);
+        return;
+      }
+
+      if (estado.state === 'needs_model') {
+        if (mostroProgreso) {
+          cerrarAlerta('ollama-setup');
+        }
+        setMostrarPromptConfigOllama(true);
+        return;
+      }
+
+      if (
+        estado.state === 'checking' ||
+        estado.state === 'downloading' ||
+        estado.state === 'installing' ||
+        estado.state === 'starting' ||
+        estado.state === 'pulling'
+      ) {
+        if (estado.state !== 'checking') {
+          mostroProgreso = true;
+          emitirAlerta({
+            id: 'ollama-setup',
+            tipo: 'LOADING',
+            titulo: 'Instalando Ollama local...',
+            descripcion: estado.message || 'Preparando Ollama en segundo plano...',
+          });
+        }
+        temporizador = setTimeout(() => {
+          void verificarProgreso(false);
+        }, 3000);
+        return;
+      }
+
+      if (mostroProgreso) {
+        cerrarAlerta('ollama-setup');
+      }
+    };
+
+    const arranque = setTimeout(() => {
+      void verificarProgreso(true);
+    }, 1200);
+
+    return () => {
+      montado = false;
+      clearTimeout(arranque);
+      if (temporizador) clearTimeout(temporizador);
+    };
+  }, []);
+
+  const manejarConfirmarConfigOllama = async () => {
+    setMostrarPromptConfigOllama(false);
+    const modeloObj = config.iaOllamaModelo || 'qwen2.5:3b';
+    emitirAlerta({
+      id: 'ollama-setup',
+      tipo: 'LOADING',
+      titulo: 'Configurando IA Local (Ollama)...',
+      descripcion: `Iniciando descarga del modelo ${modeloObj}...`,
+    });
+
+    await descargarModeloOllama(config.iaOllamaUrl, modeloObj);
+
+    const seguirDescarga = async () => {
+      const estado = await consultarEstadoAprovisionamientoOllama();
+      if (estado.state === 'ready') {
+        aplicarOllamaListo(estado.activeModel || modeloObj, true);
+        return;
+      }
+      if (estado.state === 'pulling' || estado.state === 'starting' || estado.state === 'checking') {
+        emitirAlerta({
+          id: 'ollama-setup',
+          tipo: 'LOADING',
+          titulo: 'Configurando IA Local (Ollama)...',
+          descripcion: estado.message || `Descargando modelo ${modeloObj}...`,
+        });
+        setTimeout(() => {
+          void seguirDescarga();
+        }, 2500);
+        return;
+      }
+      emitirAlerta({
+        id: 'ollama-setup',
+        tipo: 'WARNING',
+        titulo: 'No se pudo completar la configuración de Ollama',
+        descripcion:
+          estado.message || 'Puedes reintentar luego desde Parámetros → IA Local.',
+        duracionMs: 5000,
+      });
+    };
+
+    setTimeout(() => {
+      void seguirDescarga();
+    }, 1500);
+  };
 
   const manejarVerificarActualizacionManual = async () => {
     if (verificandoUpdate || instalandoUpdate) return;
@@ -878,7 +1029,7 @@ export const App: React.FC = () => {
         titulo: cant > 0 ? 'Unión PDE activada' : 'Unión PDE sin lista configurada',
         descripcion:
           cant > 0
-            ? `Unirá ${cant} nombres en orden hacia PDE_${config.nit}_FCXXXXXX.pdf.`
+            ? `Unirá ${cant} nombres en orden hacia PDE_${config.nit}_FCXXXXXX.pdf (con ordenamiento RIPS al ejecutar).`
             : 'Agregue los nombres de archivos PDF en Parámetros.',
       });
     } else {
@@ -1054,8 +1205,60 @@ export const App: React.FC = () => {
       );
 
       try {
+        let itemParaEjecutar = item;
+        const debeOrdenarPde =
+          pdeActivo &&
+          !item.pdeUnido &&
+          (item.archivosPdeOrdenados?.length || 0) > 0;
+
+        let postProcesarPdfPde: ((bytes: Uint8Array) => Promise<Uint8Array>) | undefined;
+        if (debeOrdenarPde) {
+          const clasificadorIa = config.iaLocalActiva
+            ? (nombreArch: string, textoPdf: string, authsRips: string[]) =>
+                clasificarSoportePdeConOllama(nombreArch, textoPdf, authsRips, {
+                  baseUrl: config.iaOllamaUrl,
+                  modelo: config.iaOllamaModelo,
+                })
+            : undefined;
+
+          const resPde = await validarYOrdenarPdeConRips(
+            item,
+            config.nit,
+            leerArchivosDeCarpeta,
+            extraerTextoDePdf,
+            clasificadorIa
+          );
+          itemParaEjecutar = {
+            ...item,
+            archivosPdeOrdenados: resPde.archivosPdeOrdenados,
+            validacionPdeRips: resPde.validacionPdeRips,
+          };
+          const authsRipsItem = resPde.validacionPdeRips.numAutorizacionesRips;
+          postProcesarPdfPde = async (bytesPde: Uint8Array) => {
+            const resPag = await reordenarPaginasPdfPde(
+              bytesPde,
+              authsRipsItem,
+              extraerTextoPorPaginasDePdf,
+              clasificadorIa
+            );
+            return resPag.bytes;
+          };
+          if (resPde.validacionPdeRips.novedades.length > 0) {
+            agregarLog(
+              'WARNING',
+              `${item.codigoFactura}: novedad RIPS/PDE`,
+              resPde.validacionPdeRips.novedades.map((n) => n.detalle).join(' | ')
+            );
+          } else if (resPde.validacionPdeRips.archivosAutorizacion.length > 0) {
+            agregarLog(
+              'INFO',
+              `${item.codigoFactura}: PDE ordenado (${resPde.archivosPdeOrdenados.join(' -> ')})`
+            );
+          }
+        }
+
         const resultado = await ejecutarRenombramiento(
-          item,
+          itemParaEjecutar,
           fomagActivo,
           config.archivoFomagRuta,
           config.archivoFomagNombre,
@@ -1073,6 +1276,7 @@ export const App: React.FC = () => {
             conservarOriginales: Boolean(config.conservarOriginalesPdx),
             unirConExistente: Boolean(config.unirConExistentePdx),
             escalaGrises: Boolean(config.escalaGrisesPdx),
+            postProcesarPdfPde,
           }
         );
 
@@ -1139,7 +1343,9 @@ export const App: React.FC = () => {
                 resultado.tamanoPdeResultante || f.tamanoPdeResultante,
               archivosPdeOrdenados: resultado.pdeUnido
                 ? []
-                : f.archivosPdeOrdenados,
+                : itemParaEjecutar.archivosPdeOrdenados,
+              validacionPdeRips:
+                itemParaEjecutar.validacionPdeRips || f.validacionPdeRips,
               crcUnido: f.crcUnido || resultado.crcUnido,
               tieneCrcGenerado: f.tieneCrcGenerado || resultado.crcUnido,
               archivoCrcExistente: resultado.crcUnido
@@ -1801,6 +2007,39 @@ export const App: React.FC = () => {
         onCerrar={() => setModalAuditoriaAbierto(false)}
         onFiltrarObservaciones={() => setFiltroTabla('OBSERVACIONES')}
       />
+
+      {mostrarPromptConfigOllama && (
+        <div className="fixed bottom-5 right-5 z-50 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl bg-porcelain dark:bg-carbon-900 border border-forest-600/35 shadow-2xl p-4 space-y-2.5 text-xs">
+          <div className="space-y-1">
+            <p className="font-semibold text-ink dark:text-[#F2F0EA]">
+              Ollama instalado · ¿Deseas configurar la IA?
+            </p>
+            <p className="text-[11px] text-graphite dark:text-stone-400 leading-relaxed">
+              Se descargará el modelo local gratuito{' '}
+              <span className="font-mono font-semibold">
+                {config.iaOllamaModelo || 'qwen2.5:3b'}
+              </span>{' '}
+              una sola vez para apoyar el ordenamiento del PDE (100% privado en tu PC).
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setMostrarPromptConfigOllama(false)}
+              className="px-3 py-1.5 rounded-xl bg-alabaster dark:bg-carbon-950 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-800 text-[11px] font-medium text-graphite dark:text-stone-300"
+            >
+              Ahora no
+            </button>
+            <button
+              type="button"
+              onClick={() => void manejarConfirmarConfigOllama()}
+              className="px-3.5 py-1.5 rounded-xl bg-forest-600 hover:bg-forest-700 text-white text-[11px] font-semibold shadow-sm"
+            >
+              Configurar IA
+            </button>
+          </div>
+        </div>
+      )}
 
       <ProcessAlerts alertas={alertas} onCerrar={cerrarAlerta} />
     </div>

@@ -28,8 +28,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Carlos Eduardo Correa Baloco")]
 [assembly: AssemblyProduct("Renombramiento Clínico CEC")]
 [assembly: AssemblyCopyright("Copyright © Carlos Eduardo Correa Baloco")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 namespace CecDesktopHost
 {
@@ -98,7 +98,7 @@ namespace CecDesktopHost
 
     internal static class Program
     {
-        public const string AppVersion = "1.1.0";
+        public const string AppVersion = "1.1.1";
         public const string GithubRepoSlug = "Carlos545225/Renombramiento-Clinico-CEC";
         public static volatile bool JustUpdated = false;
         private static string RuntimeBinDir;
@@ -522,6 +522,7 @@ namespace CecDesktopHost
                         File.WriteAllText(Path.Combine(multiXmlDir, "FC729402_2.xml"), "<C/>", Encoding.UTF8);
                         File.WriteAllBytes(Path.Combine(multiXmlDir, "doc.pdf"), dummyPdf);
                         File.WriteAllBytes(Path.Combine(multiXmlDir, "doc_2.pdf"), dummyPdf);
+                        File.WriteAllBytes(Path.Combine(multiXmlDir, "Resultados\u00A0a  Procedimientos \u2013 DGW.pdf"), dummyPdf);
 
                         wc.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
                         string scanMulti = wc.UploadString(baseUrl + "/__cec_fs/scan", json.Serialize(new Dictionary<string, object> {
@@ -531,7 +532,7 @@ namespace CecDesktopHost
                             { "mask", "{PREFIJO}_{NIT}_{FACTURA}.pdf" },
                             { "fomagName", "" },
                             { "allowedPrefixes", new[] { "FVS" } },
-                            { "pdxList", new[] { "doc" } },
+                            { "pdxList", new[] { "doc", "Resultados a Procedimientos - DGW.pdf" } },
                             { "pdeList", new string[0] },
                             { "crcList", new[] { "doc_2" } },
                             { "opfList", new string[0] },
@@ -542,10 +543,10 @@ namespace CecDesktopHost
                         var itemMulti = multiItems[0] as Dictionary<string, object>;
                         var pdxMulti = itemMulti["archivosPdxOrdenados"] as object[];
                         var crcMulti = itemMulti["archivosCrcOrdenados"] as object[];
-                        if (pdxMulti == null || pdxMulti.Length != 1 || Convert.ToString(pdxMulti[0]) != "doc.pdf" ||
+                        if (pdxMulti == null || pdxMulti.Length != 2 || Convert.ToString(pdxMulti[0]) != "doc.pdf" ||
                             crcMulti == null || crcMulti.Length != 1 || Convert.ToString(crcMulti[0]) != "doc_2.pdf")
                         {
-                            throw new InvalidOperationException("Fallo en prioridad por especificidad: " + scanMulti);
+                            throw new InvalidOperationException("Fallo en prioridad por especificidad o normalizacion Unicode: " + scanMulti);
                         }
 
                         wc.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
@@ -1554,6 +1555,193 @@ namespace CecDesktopHost
                     return;
                 }
 
+                if (url.EndsWith("/__cec_fs/ollama") && method == "POST")
+                {
+                    var body = ParseJsonBody(bodyBytes);
+                    string action = GetStr(body, "action", "tags").Trim().ToLowerInvariant();
+                    string baseUrl = GetStr(body, "baseUrl", "http://127.0.0.1:11434").Trim().TrimEnd('/');
+                    try
+                    {
+                        if (action == "ensure")
+                        {
+                            string targetModel = GetStr(body, "model", "qwen2.5:3b").Trim();
+                            if (string.IsNullOrEmpty(targetModel)) targetModel = "qwen2.5:3b";
+                            bool autoPull = GetBool(body, "autoPull", false);
+                            StartOllamaAutoProvision(baseUrl, targetModel, autoPull);
+                            WriteJson(ns, 200, GetOllamaProvisionStatus());
+                            return;
+                        }
+
+                        if (action == "pull-model")
+                        {
+                            string targetModel = GetStr(body, "model", "qwen2.5:3b").Trim();
+                            if (string.IsNullOrEmpty(targetModel)) targetModel = "qwen2.5:3b";
+                            StartOllamaAutoProvision(baseUrl, targetModel, true);
+                            WriteJson(ns, 200, GetOllamaProvisionStatus());
+                            return;
+                        }
+
+                        if (action == "setup-status")
+                        {
+                            WriteJson(ns, 200, GetOllamaProvisionStatus());
+                            return;
+                        }
+
+                        if (action == "tags")
+                        {
+                            var reqHttp = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/tags");
+                            reqHttp.Method = "GET";
+                            reqHttp.Timeout = 4000;
+                            reqHttp.ReadWriteTimeout = 4000;
+                            using (var respHttp = (HttpWebResponse)reqHttp.GetResponse())
+                            using (var sr = new StreamReader(respHttp.GetResponseStream(), Encoding.UTF8))
+                            {
+                                string raw = sr.ReadToEnd();
+                                var parsed = CreateJson().DeserializeObject(raw) as Dictionary<string, object>;
+                                var modelsOut = new List<string>();
+                                object mObj;
+                                if (parsed != null && parsed.TryGetValue("models", out mObj) && mObj is IEnumerable)
+                                {
+                                    foreach (object entry in (IEnumerable)mObj)
+                                    {
+                                        var d = entry as Dictionary<string, object>;
+                                        string mn = GetStr(d, "name").Trim();
+                                        if (!string.IsNullOrEmpty(mn)) modelsOut.Add(mn);
+                                    }
+                                }
+                                WriteJson(ns, 200, new Dictionary<string, object> {
+                                    { "ok", true },
+                                    { "models", modelsOut }
+                                });
+                            }
+                            return;
+                        }
+
+                        if (action == "generate")
+                        {
+                            var payloadObj = new Dictionary<string, object> {
+                                { "model", GetStr(body, "model", "qwen2.5:3b") },
+                                { "prompt", GetStr(body, "prompt", "") },
+                                { "stream", false },
+                                { "format", "json" },
+                                { "options", new Dictionary<string, object> { { "temperature", 0 }, { "num_predict", 96 } } }
+                            };
+                            var imgs = GetStrList(body, "images");
+                            if (imgs.Count > 0) payloadObj["images"] = imgs;
+
+                            byte[] payloadBytes = Encoding.UTF8.GetBytes(CreateJson().Serialize(payloadObj));
+                            var reqHttp = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/generate");
+                            reqHttp.Method = "POST";
+                            reqHttp.ContentType = "application/json; charset=utf-8";
+                            reqHttp.Timeout = 25000;
+                            reqHttp.ReadWriteTimeout = 25000;
+                            reqHttp.ContentLength = payloadBytes.Length;
+                            using (var reqStream = reqHttp.GetRequestStream())
+                            {
+                                reqStream.Write(payloadBytes, 0, payloadBytes.Length);
+                            }
+                            using (var respHttp = (HttpWebResponse)reqHttp.GetResponse())
+                            using (var sr = new StreamReader(respHttp.GetResponseStream(), Encoding.UTF8))
+                            {
+                                string raw = sr.ReadToEnd();
+                                var parsed = CreateJson().DeserializeObject(raw) as Dictionary<string, object>;
+                                WriteJson(ns, 200, new Dictionary<string, object> {
+                                    { "ok", true },
+                                    { "response", GetStr(parsed, "response", "") }
+                                });
+                            }
+                            return;
+                        }
+
+                        WriteJson(ns, 400, new Dictionary<string, object> { { "ok", false }, { "error", "Acción Ollama no soportada" } });
+                    }
+                    catch (Exception ollamaEx)
+                    {
+                        WriteJson(ns, 200, new Dictionary<string, object> {
+                            { "ok", false },
+                            { "models", new string[0] },
+                            { "response", "" },
+                            { "error", ollamaEx.Message }
+                        });
+                    }
+                    return;
+                }
+
+                if (url.EndsWith("/__cec_fs/ocr-image") && method == "POST")
+                {
+                    var body = ParseJsonBody(bodyBytes);
+                    string rawB64 = GetStr(body, "imageBase64").Trim();
+                    string cleanB64 = rawB64.Contains(",") ? rawB64.Split(',')[1] : rawB64;
+                    if (string.IsNullOrEmpty(cleanB64))
+                    {
+                        WriteJson(ns, 200, new Dictionary<string, object> { { "ok", true }, { "text", "" } });
+                        return;
+                    }
+
+                    string tmpPng = Path.Combine(Path.GetTempPath(), "cec_ocr_" + Guid.NewGuid().ToString("N") + ".png");
+                    try
+                    {
+                        File.WriteAllBytes(tmpPng, Convert.FromBase64String(cleanB64));
+                        string safePng = tmpPng.Replace("'", "''");
+                        string psScript =
+                            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n" +
+                            "Add-Type -AssemblyName System.Runtime.WindowsRuntime\r\n" +
+                            "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]\r\n" +
+                            "function Await($op, $rt) { $t = $asTask.MakeGenericMethod($rt).Invoke($null, @($op)); $t.Wait(); return $t.Result }\r\n" +
+                            "[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null\r\n" +
+                            "[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null\r\n" +
+                            "[Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null\r\n" +
+                            "$fs = [System.IO.File]::OpenRead('" + safePng + "')\r\n" +
+                            "try {\r\n" +
+                            "  $ras = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($fs)\r\n" +
+                            "  $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])\r\n" +
+                            "  $sb = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])\r\n" +
+                            "  $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('es-ES')))\r\n" +
+                            "  if (-not $eng) { $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('es-MX'))) }\r\n" +
+                            "  if (-not $eng) { $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }\r\n" +
+                            "  if ($eng) { $res = Await ($eng.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult]); Write-Output $res.Text }\r\n" +
+                            "} finally { $fs.Dispose() }\r\n";
+
+                        string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+                        var psi = new ProcessStartInfo
+                        {
+                            FileName = "powershell.exe",
+                            Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded,
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            CreateNoWindow = true,
+                            StandardOutputEncoding = Encoding.UTF8
+                        };
+                        string ocrText = "";
+                        using (var proc = Process.Start(psi))
+                        {
+                            if (proc != null)
+                            {
+                                ocrText = proc.StandardOutput.ReadToEnd() ?? "";
+                                proc.WaitForExit(25000);
+                            }
+                        }
+                        WriteJson(ns, 200, new Dictionary<string, object> {
+                            { "ok", true },
+                            { "text", ocrText.Trim() }
+                        });
+                    }
+                    catch (Exception ocrEx)
+                    {
+                        WriteJson(ns, 200, new Dictionary<string, object> {
+                            { "ok", false },
+                            { "text", "" },
+                            { "error", ocrEx.Message }
+                        });
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmpPng)) File.Delete(tmpPng); } catch { }
+                    }
+                    return;
+                }
+
                 WriteJson(ns, 404, new Dictionary<string, object> { { "error", "Endpoint no encontrado" } });
             }
             catch (Exception ex)
@@ -1565,6 +1753,278 @@ namespace CecDesktopHost
                     { "mensaje", ex.Message }
                 });
             }
+        }
+
+        private static readonly object OllamaSetupLock = new object();
+        private static bool OllamaSetupRunning = false;
+        private static string OllamaSetupState = "idle";
+        private static string OllamaSetupMessage = "";
+        private static string OllamaSetupModel = "qwen2.5:3b";
+        private static List<string> OllamaSetupModels = new List<string>();
+
+        private static Dictionary<string, object> GetOllamaProvisionStatus()
+        {
+            lock (OllamaSetupLock)
+            {
+                return new Dictionary<string, object> {
+                    { "ok", true },
+                    { "state", OllamaSetupState },
+                    { "message", OllamaSetupMessage },
+                    { "activeModel", OllamaSetupModel },
+                    { "models", new List<string>(OllamaSetupModels) }
+                };
+            }
+        }
+
+        private static void SetOllamaProvisionStatus(string state, string message, List<string> models, string activeModel)
+        {
+            lock (OllamaSetupLock)
+            {
+                OllamaSetupState = state;
+                OllamaSetupMessage = message ?? "";
+                if (models != null) OllamaSetupModels = models;
+                if (!string.IsNullOrEmpty(activeModel)) OllamaSetupModel = activeModel;
+            }
+        }
+
+        private static List<string> QueryOllamaTagsSync(string baseUrl)
+        {
+            try
+            {
+                var reqHttp = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/tags");
+                reqHttp.Method = "GET";
+                reqHttp.Timeout = 3000;
+                reqHttp.ReadWriteTimeout = 3000;
+                using (var respHttp = (HttpWebResponse)reqHttp.GetResponse())
+                using (var sr = new StreamReader(respHttp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string raw = sr.ReadToEnd();
+                    var parsed = CreateJson().DeserializeObject(raw) as Dictionary<string, object>;
+                    var list = new List<string>();
+                    object mObj;
+                    if (parsed != null && parsed.TryGetValue("models", out mObj) && mObj is IEnumerable)
+                    {
+                        foreach (object entry in (IEnumerable)mObj)
+                        {
+                            var d = entry as Dictionary<string, object>;
+                            string mn = GetStr(d, "name").Trim();
+                            if (!string.IsNullOrEmpty(mn)) list.Add(mn);
+                        }
+                    }
+                    return list;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FindInstalledOllamaExe()
+        {
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates = new[] {
+                Path.Combine(localApp, "Programs", "Ollama", "ollama.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Ollama", "ollama.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+            }
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string dir in pathEnv.Split(';'))
+            {
+                try
+                {
+                    string p = Path.Combine(dir.Trim(), "ollama.exe");
+                    if (File.Exists(p)) return p;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static void StartOllamaAutoProvision(string baseUrl, string targetModel, bool autoPullModel)
+        {
+            lock (OllamaSetupLock)
+            {
+                if (OllamaSetupRunning || OllamaSetupState == "ready") return;
+                if (!autoPullModel && OllamaSetupState == "needs_model") return;
+                OllamaSetupRunning = true;
+                OllamaSetupState = autoPullModel ? "pulling" : "checking";
+                OllamaSetupMessage = autoPullModel
+                    ? "Descargando modelo IA local (" + targetModel + ")..."
+                    : "Verificando Ollama local...";
+                OllamaSetupModel = targetModel;
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    // 1. Verificar si Ollama ya está respondiendo
+                    List<string> models = QueryOllamaTagsSync(baseUrl);
+                    string ollamaExe = FindInstalledOllamaExe();
+
+                    // 2. Si no está instalado, descargar e instalar silenciosamente (sin UAC, en AppData)
+                    if (models == null && string.IsNullOrEmpty(ollamaExe))
+                    {
+                        SetOllamaProvisionStatus("downloading", "Descargando instalador oficial de Ollama...", null, targetModel);
+                        string updDir = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "Renombramiento-CEC",
+                            "updates"
+                        );
+                        Directory.CreateDirectory(updDir);
+                        string setupExe = Path.Combine(updDir, "OllamaSetup.exe");
+
+                        using (var wc = new WebClient())
+                        {
+                            wc.Headers.Add("User-Agent", "Renombramiento-Clinico-CEC");
+                            wc.DownloadFile("https://ollama.com/download/OllamaSetup.exe", setupExe);
+                        }
+
+                        SetOllamaProvisionStatus("installing", "Instalando Ollama en el equipo (solo la primera vez)...", null, targetModel);
+                        var instPsi = new ProcessStartInfo
+                        {
+                            FileName = setupExe,
+                            Arguments = "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /SP-",
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        using (var instProc = Process.Start(instPsi))
+                        {
+                            if (instProc != null) instProc.WaitForExit(300000);
+                        }
+                        try { if (File.Exists(setupExe)) File.Delete(setupExe); } catch { }
+
+                        // Cerrar la ventana gráfica "ollama app" que pide iniciar sesión (no se requiere cuenta para uso local)
+                        try
+                        {
+                            Thread.Sleep(1500);
+                            foreach (var guiProc in Process.GetProcessesByName("ollama app"))
+                            {
+                                try { guiProc.Kill(); } catch { }
+                            }
+                        }
+                        catch { }
+
+                        ollamaExe = FindInstalledOllamaExe();
+                    }
+
+                    // 3. Si Ollama está instalado pero no está escuchando aún, iniciarlo en segundo plano
+                    models = QueryOllamaTagsSync(baseUrl);
+                    if (models == null && !string.IsNullOrEmpty(ollamaExe))
+                    {
+                        SetOllamaProvisionStatus("starting", "Iniciando servicio local de Ollama...", null, targetModel);
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = ollamaExe,
+                                Arguments = "serve",
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                                WindowStyle = ProcessWindowStyle.Hidden
+                            });
+                        }
+                        catch { }
+
+                        for (int attempt = 0; attempt < 20; attempt++)
+                        {
+                            Thread.Sleep(500);
+                            models = QueryOllamaTagsSync(baseUrl);
+                            if (models != null) break;
+                        }
+                    }
+
+                    if (models == null)
+                    {
+                        SetOllamaProvisionStatus("error", "No se pudo iniciar Ollama local. Se continuará con el motor OCR de Windows.", new List<string>(), targetModel);
+                        return;
+                    }
+
+                    // 4. Si Ollama está instalado pero sin modelo y no se pidió descarga explícita, avisar al usuario
+                    if (models.Count == 0 && !autoPullModel)
+                    {
+                        SetOllamaProvisionStatus("needs_model", "Ollama está instalado. ¿Deseas configurar la IA local ahora?", models, targetModel);
+                        return;
+                    }
+
+                    // 5. Si el usuario confirmó configurar, descargar el modelo vía API HTTP /api/pull
+                    if (models.Count == 0 && autoPullModel)
+                    {
+                        SetOllamaProvisionStatus("pulling", "Descargando modelo IA local (" + targetModel + ")...", models, targetModel);
+                        byte[] pullBody = Encoding.UTF8.GetBytes(CreateJson().Serialize(new Dictionary<string, object> {
+                            { "name", targetModel },
+                            { "stream", true }
+                        }));
+                        var pullReq = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/pull");
+                        pullReq.Method = "POST";
+                        pullReq.ContentType = "application/json; charset=utf-8";
+                        pullReq.Timeout = 600000;
+                        pullReq.ReadWriteTimeout = 120000;
+                        pullReq.ContentLength = pullBody.Length;
+                        using (var reqStream = pullReq.GetRequestStream())
+                        {
+                            reqStream.Write(pullBody, 0, pullBody.Length);
+                        }
+                        using (var pullResp = (HttpWebResponse)pullReq.GetResponse())
+                        using (var sr = new StreamReader(pullResp.GetResponseStream(), Encoding.UTF8))
+                        {
+                            string line;
+                            int lastPct = -1;
+                            while ((line = sr.ReadLine()) != null)
+                            {
+                                if (string.IsNullOrWhiteSpace(line)) continue;
+                                try
+                                {
+                                    var chunk = CreateJson().DeserializeObject(line) as Dictionary<string, object>;
+                                    if (chunk == null) continue;
+                                    string st = GetStr(chunk, "status").Trim();
+                                    object compObj, totObj;
+                                    long comp = 0, tot = 0;
+                                    if (chunk.TryGetValue("completed", out compObj) && compObj != null) long.TryParse(Convert.ToString(compObj), out comp);
+                                    if (chunk.TryGetValue("total", out totObj) && totObj != null) long.TryParse(Convert.ToString(totObj), out tot);
+                                    if (tot > 0 && comp >= 0)
+                                    {
+                                        int pct = (int)Math.Min(100, (comp * 100L) / tot);
+                                        if (pct != lastPct)
+                                        {
+                                            lastPct = pct;
+                                            SetOllamaProvisionStatus("pulling", "Descargando modelo IA local (" + targetModel + "): " + pct + "%", models, targetModel);
+                                        }
+                                    }
+                                    else if (!string.IsNullOrEmpty(st) && st == "success")
+                                    {
+                                        break;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                        models = QueryOllamaTagsSync(baseUrl) ?? new List<string>();
+                    }
+
+                    if (models.Count > 0)
+                    {
+                        string chosen = models.Contains(targetModel) ? targetModel : models[0];
+                        SetOllamaProvisionStatus("ready", "IA local Ollama lista y activa (" + chosen + ").", models, chosen);
+                    }
+                    else
+                    {
+                        SetOllamaProvisionStatus("error", "Ollama quedó instalado pero sin modelo descargado. Ejecuta: ollama pull " + targetModel, models, targetModel);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetOllamaProvisionStatus("error", "No se pudo aprovisionar Ollama: " + ex.Message, new List<string>(), targetModel);
+                }
+                finally
+                {
+                    lock (OllamaSetupLock) { OllamaSetupRunning = false; }
+                }
+            });
         }
 
         private static void SafeMoveOrRename(string srcPath, string dstPath, string folder, string ext)
@@ -1627,16 +2087,90 @@ namespace CecDesktopHost
 
         // ==================== MOTOR DE ESCANEO CLÍNICO ====================
 
+        private static bool IsInvisibleFormatChar(char ch)
+        {
+            return (ch >= '\u200B' && ch <= '\u200F') ||
+                   (ch >= '\u202A' && ch <= '\u202E') ||
+                   ch == '\u2060' ||
+                   ch == '\uFEFF';
+        }
+
+        private static bool IsUnicodeDashChar(char ch)
+        {
+            return (ch >= '\u2010' && ch <= '\u2015') || ch == '\u2212';
+        }
+
+        private static string StripInvisibleChars(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var sb = new StringBuilder(text.Length);
+            foreach (char ch in text)
+            {
+                if (!IsInvisibleFormatChar(ch)) sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
         private static string NormalizeKey(string text)
         {
-            string formD = (text ?? "").Trim().Normalize(NormalizationForm.FormD);
+            string formD = StripInvisibleChars(text).Normalize(NormalizationForm.FormD);
             var sb = new StringBuilder(formD.Length);
+            bool prevSpace = false;
             foreach (char ch in formD)
             {
-                if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+                if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+                    continue;
+                if (IsUnicodeDashChar(ch))
+                {
+                    sb.Append('-');
+                    prevSpace = false;
+                }
+                else if (char.IsWhiteSpace(ch))
+                {
+                    if (!prevSpace && sb.Length > 0)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
                     sb.Append(char.ToLowerInvariant(ch));
+                    prevSpace = false;
+                }
             }
-            return sb.ToString().Normalize(NormalizationForm.FormC);
+            return sb.ToString().Trim().Normalize(NormalizationForm.FormC);
+        }
+
+        private static string NormalizePdfNameCmp(string name)
+        {
+            string cleaned = StripInvisibleChars(name);
+            var sb = new StringBuilder(cleaned.Length);
+            bool prevSpace = false;
+            foreach (char ch in cleaned)
+            {
+                if (IsUnicodeDashChar(ch))
+                {
+                    sb.Append('-');
+                    prevSpace = false;
+                }
+                else if (char.IsWhiteSpace(ch))
+                {
+                    if (!prevSpace && sb.Length > 0)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                    prevSpace = false;
+                }
+            }
+            string res = sb.ToString().Trim();
+            res = Regex.Replace(res, @"\s+\.pdf$", ".pdf", RegexOptions.IgnoreCase);
+            return res.ToUpperInvariant();
         }
 
         private static string ExtractFolderCode(string name)
@@ -1675,7 +2209,7 @@ namespace CecDesktopHost
 
         private static int? GetPdxSuffixOrder(string fileName, string rawPattern, string invoice, string nit, string prefix)
         {
-            string clean = (fileName ?? "").Trim();
+            string clean = StripInvisibleChars(fileName).Trim();
             if (!clean.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return null;
             string interp = InterpolatePattern(rawPattern, invoice, nit, prefix);
             if (Regex.IsMatch(interp, @"\{\s*(?:FACTURA|NIT|PREFIJO)\s*\}", RegexOptions.IgnoreCase)) return null;
@@ -1911,8 +2445,8 @@ namespace CecDesktopHost
                     StringComparer.OrdinalIgnoreCase
                 );
 
-                string exactOrig = codigoCarpeta + ".PDF";
-                string archivoElegido = archivos.FirstOrDefault(n => string.Equals(n.Trim(), exactOrig, StringComparison.OrdinalIgnoreCase));
+                string exactOrig = NormalizePdfNameCmp(codigoCarpeta + ".PDF");
+                string archivoElegido = archivos.FirstOrDefault(n => NormalizePdfNameCmp(n) == exactOrig);
 
                 if (archivoElegido == null)
                 {
@@ -1923,13 +2457,13 @@ namespace CecDesktopHost
 
                     foreach (string p in ordenPrefijos)
                     {
-                        string cand = BuildInvoiceName(p, nit, codigoCarpeta, mascara);
+                        string cand = NormalizePdfNameCmp(BuildInvoiceName(p, nit, codigoCarpeta, mascara));
                         bool esBase = string.Equals(p.Trim(), prefijo.Trim(), StringComparison.OrdinalIgnoreCase) ||
                                       string.Equals(p.Trim(), "FVS", StringComparison.OrdinalIgnoreCase) ||
                                       string.Equals(p.Trim(), "FEV", StringComparison.OrdinalIgnoreCase) ||
                                       string.Equals(p.Trim(), "FEV_FC", StringComparison.OrdinalIgnoreCase);
                         string found = archivos.FirstOrDefault(n =>
-                            string.Equals(n.Trim(), cand, StringComparison.OrdinalIgnoreCase) &&
+                            NormalizePdfNameCmp(n) == cand &&
                             (esBase || !reservados.Contains(n.Trim().ToUpperInvariant()))
                         );
                         if (found != null) { archivoElegido = found; break; }
@@ -2052,7 +2586,7 @@ namespace CecDesktopHost
 
                 foreach (string nombreArch in archivos)
                 {
-                    Match m = RxExactPdf.Match(nombreArch.Trim());
+                    Match m = RxExactPdf.Match(NormalizePdfNameCmp(nombreArch));
                     if (!m.Success) continue;
                     string codigoExacto = m.Groups[1].Value.ToUpperInvariant();
                     string rutaOrig = Path.Combine(dirActual, nombreArch);

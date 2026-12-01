@@ -31,6 +31,7 @@ export interface OpcionesAuditoriaCarpeta {
   listaNombresOpf: string[];
   conservarOriginalesPdx: boolean;
   fomagActivo: boolean;
+  pdeActivo?: boolean;
 }
 
 export interface ResultadoAuditoriaLote {
@@ -252,6 +253,13 @@ export function auditarArchivosCarpetaFactura(
         tipo: 'FALTA_LDP',
         detalle: 'Falta copiar el anexo LDP parametrizado en la carpeta',
       });
+    }
+  }
+
+  // 5. Si el check PDE está activo, incluir alertas de validación RIPS (numAutorizacion)
+  if (opciones.pdeActivo && item.validacionPdeRips?.novedades?.length) {
+    for (const novRips of item.validacionPdeRips.novedades) {
+      novedades.push(novRips);
     }
   }
 

@@ -8,7 +8,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Upload, Check, RotateCcw, Plus, FileText, Download, FolderInput } from 'lucide-react';
+import { X, Upload, Check, RotateCcw, Plus, FileText, Download, FolderInput, Sparkles, RefreshCw } from 'lucide-react';
 import type {
   ParametrosConfiguracion,
   TipoConsolidadoClinico,
@@ -18,6 +18,12 @@ import {
   normalizarConfiguracion,
 } from '../../services/storageService';
 import { seleccionarArchivoFomagNativo } from '../../services/fileService';
+import {
+  OLLAMA_MODELO_POR_DEFECTO,
+  OLLAMA_URL_POR_DEFECTO,
+  verificarEstadoOllama,
+  type EstadoOllamaLocal,
+} from '../../services/localAiPdeService';
 import { PdxListEditor, type PdxListEditorHandle } from './PdxListEditor';
 
 interface SettingsModalProps {
@@ -41,14 +47,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nuevoPrefijoInput, setNuevoPrefijoInput] = useState('');
   const [guardadoExitoso, setGuardadoExitoso] = useState(false);
   const [guardandoEnDisco, setGuardandoEnDisco] = useState(false);
+  const [probandoOllama, setProbandoOllama] = useState(false);
+  const [estadoOllama, setEstadoOllama] = useState<EstadoOllamaLocal | null>(null);
   const editorConsolidadosRef = useRef<PdxListEditorHandle>(null);
 
   useEffect(() => {
     if (abierto) {
       setFormData({ ...configActual });
       setGuardadoExitoso(false);
+      setEstadoOllama(null);
     }
   }, [abierto, configActual]);
+
+  const manejarDetectarOllama = async () => {
+    setProbandoOllama(true);
+    try {
+      const res = await verificarEstadoOllama(
+        formData.iaOllamaUrl || OLLAMA_URL_POR_DEFECTO
+      );
+      setEstadoOllama(res);
+      if (res.disponible && res.modelos.length > 0) {
+        setFormData((prev) => ({
+          ...prev,
+          iaOllamaModelo:
+            prev.iaOllamaModelo && res.modelos.includes(prev.iaOllamaModelo)
+              ? prev.iaOllamaModelo
+              : res.modelos[0],
+        }));
+      }
+    } finally {
+      setProbandoOllama(false);
+    }
+  };
 
   const manejarCargaArchivoFomag = async () => {
     const nativo = await seleccionarArchivoFomagNativo();
@@ -400,6 +430,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setFormData((prev) => ({ ...prev, escalaGrisesPdx }))
                 }
               />
+
+              {/* 5B. IA Local Gratuita (Ollama) para apoyo PDE */}
+              <div className="pt-3 border-t border-stonehair dark:border-carbon-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-semibold text-ink dark:text-stone-200 inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-forest-600 dark:text-forest-400 shrink-0" />
+                      <span>IA Local gratis para PDE (Ollama)</span>
+                    </span>
+                    <span className="text-[10px] text-graphite dark:text-stone-500 block leading-snug">
+                      100% privada en tu PC (sin internet ni API key). Ayuda a clasificar soportes
+                      PDE difíciles (Autorización primero; Cédula, Registro Civil y ADRES de último).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(formData.iaLocalActiva)}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        iaLocalActiva: !prev.iaLocalActiva,
+                      }))
+                    }
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center px-[2px] rounded-full transition-colors border ${
+                      formData.iaLocalActiva
+                        ? 'bg-forest-600 border-forest-600'
+                        : 'bg-alabaster dark:bg-carbon-950 border-stonehair dark:border-carbon-800'
+                    }`}
+                  >
+                    <motion.span
+                      initial={false}
+                      animate={{ x: formData.iaLocalActiva ? 16 : 0 }}
+                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                      className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full ${
+                        formData.iaLocalActiva ? 'bg-white' : 'bg-graphite dark:bg-stone-400'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {formData.iaLocalActiva && (
+                  <div className="rounded-xl bg-alabaster/80 dark:bg-carbon-950/70 border border-stonehair dark:border-carbon-800 p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      {estadoOllama?.disponible && estadoOllama.modelos.length > 0 ? (
+                        <select
+                          value={formData.iaOllamaModelo || OLLAMA_MODELO_POR_DEFECTO}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              iaOllamaModelo: e.target.value,
+                            }))
+                          }
+                          className="flex-1 rounded-lg bg-porcelain dark:bg-carbon-900 border border-stonehair dark:border-carbon-800 px-2.5 py-1.5 text-[11px] font-mono text-ink dark:text-stone-200 outline-none focus:border-forest-600"
+                        >
+                          {estadoOllama.modelos.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={formData.iaOllamaModelo || OLLAMA_MODELO_POR_DEFECTO}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              iaOllamaModelo: e.target.value,
+                            }))
+                          }
+                          placeholder={OLLAMA_MODELO_POR_DEFECTO}
+                          className="flex-1 rounded-lg bg-porcelain dark:bg-carbon-900 border border-stonehair dark:border-carbon-800 px-2.5 py-1.5 text-[11px] font-mono text-ink dark:text-stone-200 outline-none focus:border-forest-600"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        disabled={probandoOllama}
+                        onClick={manejarDetectarOllama}
+                        className="px-2.5 py-1.5 rounded-lg bg-porcelain dark:bg-carbon-900 hover:bg-stone-200/70 dark:hover:bg-carbon-800 border border-stonehair dark:border-carbon-800 text-[11px] font-medium text-ink dark:text-stone-200 inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                        title="Detectar Ollama y modelos instalados en este equipo"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${probandoOllama ? 'animate-spin' : ''}`}
+                        />
+                        <span>Detectar</span>
+                      </button>
+                    </div>
+
+                    {estadoOllama && (
+                      <div
+                        className={`text-[10px] leading-snug ${
+                          estadoOllama.disponible
+                            ? 'text-forest-700 dark:text-forest-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {estadoOllama.disponible
+                          ? estadoOllama.modelos.length > 0
+                            ? `Ollama conectado (${estadoOllama.modelos.length} ${
+                                estadoOllama.modelos.length === 1 ? 'modelo' : 'modelos'
+                              } listos).`
+                            : 'Ollama está activo, pero sin modelos descargados. Ejecuta: ollama pull qwen2.5:3b'
+                          : 'Ollama no detectado en 127.0.0.1:11434. Instala Ollama y ejecuta "ollama pull qwen2.5:3b" (mientras tanto se usa el motor OCR local).'}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* 6. Portabilidad entre computadores */}
               <div className="pt-2 border-t border-stonehair dark:border-carbon-800 flex items-center justify-between gap-2">

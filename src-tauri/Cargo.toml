@@ -1,6 +1,6 @@
 [package]
 name = "renombramiento-cec"
-version = "1.1.0"
+version = "1.1.1"
 description = "Aplicación de Renombramiento de Archivos Clínicos y Facturas CEC"
 authors = ["CEC"]
 edition = "2021"

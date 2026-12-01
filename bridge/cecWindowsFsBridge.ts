@@ -19,11 +19,25 @@ export function cecWindowsFsBridge(): Plugin {
   const regexExactPdf = /^(?:FEV_)?(FC\d+)\.pdf$/i;
 
   const normalizarClave = (t: string): string =>
-    t
-      .trim()
+    (t || "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
+      .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]+/g, " ")
+      .replace(/[\u2010-\u2015\u2212]/g, "-")
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
       .toLowerCase();
+
+  const normalizarNombrePdfCmp = (nombre: string): string =>
+    (nombre || "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
+      .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]+/g, " ")
+      .replace(/[\u2010-\u2015\u2212]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\s+\.pdf$/i, ".pdf")
+      .toUpperCase();
 
   const escaparRegex = (t: string): string =>
     t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -148,7 +162,9 @@ export function cecWindowsFsBridge(): Plugin {
     nit: string,
     prefijo: string
   ): number | null => {
-    const limpio = (archivo || "").trim();
+    const limpio = (archivo || "")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
+      .trim();
     if (!limpio.toLowerCase().endsWith(".pdf")) return null;
     const interpolado = interpolarPatron(baseParam, factura, nit, prefijo);
     if (/\{\s*(?:FACTURA|NIT|PREFIJO)\s*\}/i.test(interpolado)) return null;
@@ -277,12 +293,13 @@ export function cecWindowsFsBridge(): Plugin {
 
   const leerBodyJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
-      let data = "";
-      req.on("data", (chunk) => {
-        data += chunk;
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       });
       req.on("end", () => {
         try {
+          const data = chunks.length > 0 ? Buffer.concat(chunks).toString("utf8") : "";
           resolve(data ? JSON.parse(data) : {});
         } catch (e) {
           reject(e);
@@ -337,25 +354,27 @@ export function cecWindowsFsBridge(): Plugin {
         ).map((x) => x.trim().toUpperCase())
       );
 
-      const objetivoOriginal = `${codigoCarpeta}.PDF`;
+      const objetivoOriginal = normalizarNombrePdfCmp(`${codigoCarpeta}.PDF`);
       let archivoElegido =
-        archivos.find((n) => n.trim().toUpperCase() === objetivoOriginal) || null;
+        archivos.find((n) => normalizarNombrePdfCmp(n) === objetivoOriginal) || null;
 
       if (!archivoElegido) {
         const ordenPrefijos = Array.from(
           new Set([prefijo, "FVS", "FEV", "FEV_FC", ...prefijosPermitidos])
         );
         for (const p of ordenPrefijos) {
-          const candUpper = construirNombre(p, nit, codigoCarpeta, mascara).toUpperCase();
+          const candUpper = normalizarNombrePdfCmp(
+            construirNombre(p, nit, codigoCarpeta, mascara)
+          );
           const esBase =
             p.trim().toUpperCase() === prefijo.trim().toUpperCase() ||
             p.trim().toUpperCase() === "FVS" ||
             p.trim().toUpperCase() === "FEV" ||
             p.trim().toUpperCase() === "FEV_FC";
           const hallado = archivos.find((n) => {
-            const up = n.trim().toUpperCase();
+            const up = normalizarNombrePdfCmp(n);
             if (up !== candUpper) return false;
-            if (!esBase && reservadosSoportes.has(up)) return false;
+            if (!esBase && reservadosSoportes.has(n.trim().toUpperCase())) return false;
             return true;
           });
           if (hallado) {
@@ -545,7 +564,7 @@ export function cecWindowsFsBridge(): Plugin {
       }
 
       for (const nombreArch of archivos) {
-        const m = nombreArch.trim().match(regexExactPdf);
+        const m = normalizarNombrePdfCmp(nombreArch).match(regexExactPdf);
         if (!m) continue;
         const codigoExacto = m[1].toUpperCase();
         const rutaOrig = path.join(dirActual, nombreArch);
@@ -1298,6 +1317,222 @@ public static class CecModernFolderDialog {
         } catch (e) {
           res.statusCode = 500;
           res.end(JSON.stringify({ error: String(e) }));
+        }
+        return;
+      }
+
+      if (url.endsWith("/__cec_fs/ollama") && req.method === "POST") {
+        try {
+          const body = await leerBodyJson(req);
+          const action = String(body.action || "tags").trim().toLowerCase();
+          const baseUrl = String(body.baseUrl || "http://127.0.0.1:11434")
+            .trim()
+            .replace(/\/+$/, "");
+
+          if (action === "ensure" || action === "setup-status" || action === "pull-model") {
+            const targetModel = String(body.model || "qwen2.5:3b").trim();
+            if (action === "pull-model") {
+              try {
+                const pullResp = await fetch(`${baseUrl}/api/pull`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ name: targetModel, stream: false }),
+                  signal: AbortSignal.timeout(600000),
+                });
+                if (!pullResp.ok) {
+                  res.statusCode = 200;
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      state: "error",
+                      message: `No se pudo descargar ${targetModel} (HTTP ${pullResp.status}).`,
+                      activeModel: targetModel,
+                      models: [],
+                    })
+                  );
+                  return;
+                }
+              } catch (e) {
+                res.statusCode = 200;
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    state: "error",
+                    message: String(e),
+                    activeModel: targetModel,
+                    models: [],
+                  })
+                );
+                return;
+              }
+            }
+            try {
+              const resp = await fetch(`${baseUrl}/api/tags`, {
+                method: "GET",
+                signal: AbortSignal.timeout(3000),
+              });
+              if (resp.ok) {
+                const data = (await resp.json()) as { models?: { name?: string }[] };
+                const models = (data.models || [])
+                  .map((m) => String(m.name || "").trim())
+                  .filter(Boolean);
+                const chosen = models.includes(targetModel)
+                  ? targetModel
+                  : models[0] || targetModel;
+                res.statusCode = 200;
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    state: models.length > 0 ? "ready" : "needs_model",
+                    message:
+                      models.length > 0
+                        ? `IA local Ollama lista y activa (${chosen}).`
+                        : "Ollama está instalado. ¿Deseas configurar la IA local ahora?",
+                    activeModel: chosen,
+                    models,
+                  })
+                );
+                return;
+              }
+            } catch {
+              // En modo Vite dev solo reportar si Ollama no está corriendo
+            }
+            res.statusCode = 200;
+            res.end(
+              JSON.stringify({
+                ok: true,
+                state: "error",
+                message:
+                  "Ollama no está activo en 127.0.0.1:11434 (la auto-instalación automática aplica al abrir el .exe).",
+                activeModel: targetModel,
+                models: [],
+              })
+            );
+            return;
+          }
+
+          if (action === "tags") {
+            const resp = await fetch(`${baseUrl}/api/tags`, {
+              method: "GET",
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!resp.ok) {
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: false, models: [], error: `HTTP ${resp.status}` }));
+              return;
+            }
+            const data = (await resp.json()) as { models?: { name?: string }[] };
+            const models = (data.models || [])
+              .map((m) => String(m.name || "").trim())
+              .filter(Boolean);
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, models }));
+            return;
+          }
+
+          if (action === "generate") {
+            const payload: Record<string, unknown> = {
+              model: String(body.model || "qwen2.5:3b"),
+              prompt: String(body.prompt || ""),
+              stream: false,
+              format: "json",
+              options: { temperature: 0, num_predict: 96 },
+            };
+            if (Array.isArray(body.images) && body.images.length > 0) {
+              payload.images = body.images;
+            }
+            const resp = await fetch(`${baseUrl}/api/generate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(25000),
+            });
+            if (!resp.ok) {
+              res.statusCode = 200;
+              res.end(JSON.stringify({ ok: false, response: "", error: `HTTP ${resp.status}` }));
+              return;
+            }
+            const data = (await resp.json()) as { response?: string };
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, response: String(data.response || "") }));
+            return;
+          }
+
+          res.statusCode = 400;
+          res.end(JSON.stringify({ ok: false, error: "Acción Ollama no soportada" }));
+        } catch (e) {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: false, models: [], response: "", error: String(e) }));
+        }
+        return;
+      }
+
+      if (url.endsWith("/__cec_fs/ocr-image") && req.method === "POST") {
+        let tmpPng = "";
+        try {
+          const body = await leerBodyJson(req);
+          const rawB64 = String(body.imageBase64 || "").trim();
+          const cleanB64 = rawB64.includes(",") ? rawB64.split(",")[1] : rawB64;
+          if (!cleanB64) {
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, text: "" }));
+            return;
+          }
+          tmpPng = path.join(
+            os.tmpdir(),
+            `cec_ocr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.png`
+          );
+          fs.writeFileSync(tmpPng, Buffer.from(cleanB64, "base64"));
+
+          const psScript = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Await($op, $rt) { $t = $asTask.MakeGenericMethod($rt).Invoke($null, @($op)); $t.Wait(); return $t.Result }
+[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+[Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null
+$fs = [System.IO.File]::OpenRead('${tmpPng.replace(/'/g, "''")}')
+try {
+  $ras = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($fs)
+  $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $sb = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('es-ES')))
+  if (-not $eng) { $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('es-MX'))) }
+  if (-not $eng) { $eng = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+  if ($eng) {
+    $res = Await ($eng.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+    Write-Output $res.Text
+  }
+} finally {
+  $fs.Dispose()
+}
+`;
+          const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+          const ocrText = await new Promise<string>((resolve) => {
+            execFile(
+              "powershell.exe",
+              ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+              { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 25000 },
+              (_err, stdout) => {
+                resolve((stdout || "").trim());
+              }
+            );
+          });
+
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: true, text: ocrText }));
+        } catch (e) {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: false, text: "", error: String(e) }));
+        } finally {
+          if (tmpPng) {
+            try {
+              fs.unlinkSync(tmpPng);
+            } catch {
+              // Ignorar error de limpieza temporal
+            }
+          }
         }
         return;
       }

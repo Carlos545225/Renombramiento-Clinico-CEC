@@ -92,6 +92,15 @@ export interface ParametrosConfiguracion {
    */
   escalaGrisesPdx?: boolean;
 
+  /**
+   * IA local gratuita (Ollama en 127.0.0.1:11434) para apoyar la clasificación
+   * de soportes difíciles en PDE (Autorización primero; ADRES, Cédula y Registro Civil de último).
+   * 100% local sin enviar datos clínicos a internet.
+   */
+  iaLocalActiva?: boolean;
+  iaOllamaUrl?: string;
+  iaOllamaModelo?: string;
+
   ultimaRutaExplorada: string;
   rutasRecientes: string[];
   /** Última ruta destino donde se enviaron copias de carpetas de facturas */
@@ -117,8 +126,27 @@ export interface NovedadArchivoCarpeta {
     | 'SUELTO_ESTRUCTURA'
     | 'PENDIENTE_PARAMETRIZACION'
     | 'FACTURA_SIN_RENOMBRAR'
-    | 'FALTA_LDP';
+    | 'FALTA_LDP'
+    | 'VALIDACION_PDE_RIPS';
   detalle: string;
+}
+
+export type CategoriaSoportePde =
+  | 'AUTORIZACION_RIPS'
+  | 'AUTORIZACION'
+  | 'OTRO'
+  | 'ADRES'
+  | 'CEDULA';
+
+export interface ValidacionPdeRips {
+  ejecutada: boolean;
+  archivoRips?: string;
+  numAutorizacionesRips: string[];
+  encontradaEnFactura: boolean;
+  archivosAutorizacion: string[];
+  archivosSoporteFinal: string[];
+  clasificacionPorArchivo: Record<string, CategoriaSoportePde>;
+  novedades: NovedadArchivoCarpeta[];
 }
 
 export interface ItemFactura {
@@ -168,6 +196,8 @@ export interface ItemFactura {
   archivoPdeExistente?: string;
   pdeUnido: boolean;
   tamanoPdeResultante?: string;
+  /** Resultado de validación RIPS (numAutorizacion) contra factura y soportes ADC para PDE */
+  validacionPdeRips?: ValidacionPdeRips;
 
   /** Secuencia ordenada para CRC_NIT_FCXXXXXX.pdf */
   archivosCrcOrdenados: string[];

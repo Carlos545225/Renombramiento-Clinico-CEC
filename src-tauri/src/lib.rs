@@ -147,18 +147,76 @@ fn construir_nombre(prefijo: &str, nit: &str, codigo_factura: &str, mascara: &st
     res
 }
 
+fn es_caracter_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{FEFF}'
+    )
+}
+
+fn es_guion_unicode(c: char) -> bool {
+    matches!(c, '\u{2010}'..='\u{2015}' | '\u{2212}')
+}
+
 fn normalizar_clave(s: &str) -> String {
-    s.trim()
-        .chars()
-        .map(|c| match c {
-            'á' | 'Á' => 'a',
-            'é' | 'É' => 'e',
-            'í' | 'Í' => 'i',
-            'ó' | 'Ó' => 'o',
-            'ú' | 'Ú' | 'ü' | 'Ü' => 'u',
-            _ => c.to_ascii_lowercase(),
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = false;
+    for c in s.chars() {
+        if es_caracter_invisible(c) {
+            continue;
+        }
+        if es_guion_unicode(c) {
+            out.push('-');
+            prev_space = false;
+        } else if c.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            let mapped = match c {
+                'á' | 'Á' => 'a',
+                'é' | 'É' => 'e',
+                'í' | 'Í' => 'i',
+                'ó' | 'Ó' => 'o',
+                'ú' | 'Ú' | 'ü' | 'Ü' => 'u',
+                'ñ' | 'Ñ' => 'n',
+                _ => c.to_ascii_lowercase(),
+            };
+            out.push(mapped);
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn normalizar_nombre_pdf_cmp(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = false;
+    for c in s.chars() {
+        if es_caracter_invisible(c) {
+            continue;
+        }
+        if es_guion_unicode(c) {
+            out.push('-');
+            prev_space = false;
+        } else if c.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(c);
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim();
+    let upper = trimmed.to_uppercase();
+    if let Some(stem) = upper.strip_suffix(".PDF") {
+        format!("{}.PDF", stem.trim_end())
+    } else {
+        upper
+    }
 }
 
 fn interpolar_patron(patron: &str, codigo_factura: &str, nit: &str, prefijo: &str) -> String {
@@ -193,7 +251,11 @@ fn obtener_orden_pdx(
     nit: &str,
     prefijo: &str,
 ) -> Option<i64> {
-    let arch = nombre_archivo.trim();
+    let arch_limpio: String = nombre_archivo
+        .chars()
+        .filter(|&c| !es_caracter_invisible(c))
+        .collect();
+    let arch = arch_limpio.trim();
     if !arch.to_lowercase().ends_with(".pdf") {
         return None;
     }
@@ -583,10 +645,11 @@ fn scan_invoices(
                 .iter()
                 .any(|n| n.trim().eq_ignore_ascii_case(&nombre_ldp_objetivo));
             let nombre_exacto_esperado = format!("{}.pdf", codigo_factura);
+            let exacto_cmp = normalizar_nombre_pdf_cmp(&nombre_exacto_esperado);
 
             let mut encontrado = archivos_en_carpeta
                 .iter()
-                .find(|(n, _)| n.trim().eq_ignore_ascii_case(&nombre_exacto_esperado))
+                .find(|(n, _)| normalizar_nombre_pdf_cmp(n) == exacto_cmp)
                 .cloned();
 
             let mut todas_listas: Vec<String> = Vec::new();
@@ -620,7 +683,7 @@ fn scan_invoices(
                 }
 
                 for p in &orden_prefijos {
-                    let cand = construir_nombre(p, &nit, &codigo_factura, &mask);
+                    let cand = normalizar_nombre_pdf_cmp(&construir_nombre(p, &nit, &codigo_factura, &mask));
                     let es_base = p.trim().eq_ignore_ascii_case(&prefix)
                         || p.trim().eq_ignore_ascii_case("FVS")
                         || p.trim().eq_ignore_ascii_case("FEV")
@@ -628,7 +691,7 @@ fn scan_invoices(
 
                     if let Some(hallado) = archivos_en_carpeta.iter().find(|(n, _)| {
                         let up = n.trim().to_uppercase();
-                        if !n.trim().eq_ignore_ascii_case(&cand) {
+                        if normalizar_nombre_pdf_cmp(n) != cand {
                             return false;
                         }
                         if !es_base && reservados_soportes.contains(&up) {
@@ -889,7 +952,8 @@ fn scan_invoices(
             }
 
             for (f_name, f_path) in &archivos_en_carpeta {
-                if let Some(caps) = regex_exact_pdf.captures(f_name.trim()) {
+                let cmp_pdf = normalizar_nombre_pdf_cmp(f_name);
+                if let Some(caps) = regex_exact_pdf.captures(&cmp_pdf) {
                     let codigo_factura = caps[1].to_uppercase();
                     let nuevo_nombre = construir_nombre(&prefix, &nit, &codigo_factura, &mask);
                     let nombre_pdx_objetivo = format!("PDX_{}_{}.pdf", nit.trim(), codigo_factura);

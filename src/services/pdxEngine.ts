@@ -124,10 +124,14 @@ export function patronContieneVariableFactura(patron: string): boolean {
  * Obtiene la raíz base sin extensión .pdf y sin tildes para comparación flexible
  */
 function normalizarClaveTexto(texto: string): string {
-  return texto
-    .trim()
+  return (texto || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]+/g, ' ')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
     .toLowerCase();
 }
 
@@ -233,7 +237,9 @@ export function obtenerOrdenSufijoPdx(
   entradaParametrizada: string,
   contexto?: ContextoVariablesConsolidado
 ): number | null {
-  const archivoLimpio = (nombreArchivo || '').trim();
+  const archivoLimpio = (nombreArchivo || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .trim();
   if (!archivoLimpio.toLowerCase().endsWith('.pdf')) return null;
 
   const entradaInterpolada = interpolarPatronConsolidado(entradaParametrizada, contexto);

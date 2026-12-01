@@ -100,6 +100,15 @@ export function normalizarConfiguracion(
         : 'CARTA',
     unirConExistentePdx: Boolean(parcial.unirConExistentePdx),
     escalaGrisesPdx: Boolean(parcial.escalaGrisesPdx),
+    iaLocalActiva: Boolean(parcial.iaLocalActiva),
+    iaOllamaUrl:
+      typeof parcial.iaOllamaUrl === 'string' && parcial.iaOllamaUrl.trim()
+        ? parcial.iaOllamaUrl.trim()
+        : 'http://127.0.0.1:11434',
+    iaOllamaModelo:
+      typeof parcial.iaOllamaModelo === 'string' && parcial.iaOllamaModelo.trim()
+        ? parcial.iaOllamaModelo.trim()
+        : 'qwen2.5:3b',
     rutasRecientes: Array.isArray(parcial.rutasRecientes)
       ? parcial.rutasRecientes
       : [],

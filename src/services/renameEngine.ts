@@ -47,13 +47,24 @@ export function extraerCodigoFactura(texto: string): string | null {
   return match ? match[1].toUpperCase() : null;
 }
 
+export function normalizarNombrePdfComparacion(nombre: string): string {
+  return (nombre || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]+/g, ' ')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s+\.pdf$/i, '.pdf')
+    .toUpperCase();
+}
+
 /**
  * Si el archivo se llama exactamente FCXXXXXX.pdf, devuelve su código FCXXXXXX;
  * si es cualquier otro PDF (soportes, historias, anexos), devuelve null.
  */
 export function extraerCodigoDePdfExacto(nombreArchivo: string): string | null {
   if (!nombreArchivo) return null;
-  const match = nombreArchivo.trim().match(REGEX_PDF_EXACTO_FC);
+  const match = normalizarNombrePdfComparacion(nombreArchivo).match(REGEX_PDF_EXACTO_FC);
   return match ? match[1].toUpperCase() : null;
 }
 
@@ -79,18 +90,18 @@ export function buscarNombrePdfFacturaEnCarpeta(
   prefijoActivo: string = 'FVS',
   archivosReservadosSoportes: string[] = []
 ): string | null {
-  const objetivoOriginal = `${codigoFactura.trim().toUpperCase()}.PDF`;
+  const objetivoOriginal = normalizarNombrePdfComparacion(`${codigoFactura.trim()}.PDF`);
 
   // 1. Prioridad absoluta: archivo exacto FCXXXXXX.pdf
   const exactoOriginal = nombresArchivos.find(
-    (nombre) => nombre.trim().toUpperCase() === objetivoOriginal
+    (nombre) => normalizarNombrePdfComparacion(nombre) === objetivoOriginal
   );
   if (exactoOriginal) {
     return exactoOriginal;
   }
 
   const reservadosUpper = new Set(
-    archivosReservadosSoportes.filter(Boolean).map((n) => n.trim().toUpperCase())
+    archivosReservadosSoportes.filter(Boolean).map((n) => normalizarNombrePdfComparacion(n))
   );
 
   // 2. Prioridad al prefijo activo y prefijos de factura reglamentarios (FVS, FEV, FEV_FC),
@@ -100,12 +111,9 @@ export function buscarNombrePdfFacturaEnCarpeta(
   );
 
   for (const pref of ordenPrefijos) {
-    const candidatoUpper = construirNuevoNombreFactura(
-      pref,
-      nit,
-      codigoFactura,
-      mascara
-    ).toUpperCase();
+    const candidatoUpper = normalizarNombrePdfComparacion(
+      construirNuevoNombreFactura(pref, nit, codigoFactura, mascara)
+    );
     const esPrefijoFacturaBase =
       pref.trim().toUpperCase() === prefijoActivo.trim().toUpperCase() ||
       pref.trim().toUpperCase() === 'FVS' ||
@@ -113,7 +121,7 @@ export function buscarNombrePdfFacturaEnCarpeta(
       pref.trim().toUpperCase() === 'FEV_FC';
 
     const coincidencia = nombresArchivos.find((nombre) => {
-      const up = nombre.trim().toUpperCase();
+      const up = normalizarNombrePdfComparacion(nombre);
       if (up !== candidatoUpper) return false;
       if (!esPrefijoFacturaBase && reservadosUpper.has(up)) return false;
       return true;

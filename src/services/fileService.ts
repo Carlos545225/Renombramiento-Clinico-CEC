@@ -8,6 +8,7 @@
  */
 
 import type {
+  CategoriaSoportePde,
   ItemFactura,
   ModoRenombradoXml,
   NivelCompresionPdx,
@@ -99,6 +100,8 @@ export interface OpcionesEjecucionConsolidados {
   conservarOriginales: boolean;
   unirConExistente?: boolean;
   escalaGrises?: boolean;
+  /** Post-procesamiento exclusivo del PDF PDE final (reordenamiento página por página) */
+  postProcesarPdfPde?: (bytesPdf: Uint8Array) => Promise<Uint8Array>;
 }
 
 export interface ResultadoEjecucionFactura {
@@ -1377,6 +1380,44 @@ function uint8ArrayABase64(bytes: Uint8Array): string {
 }
 
 /**
+ * Combina el PDF consolidado existente (si `unirConExistente` está activo) con
+ * la lista ordenada de nuevos PDFs. Para PDE con clasificación RIPS, garantiza
+ * que toda Autorización quede SIEMPRE de primero y ADRES/Cédula SIEMPRE de último.
+ */
+function combinarOrdenConExistente(
+  prefijoConsolidado: TipoConsolidadoClinico,
+  nombresOrdenados: string[],
+  basePrevio: string,
+  clasificacionPde?: Record<string, CategoriaSoportePde>
+): string[] {
+  if (!basePrevio) return nombresOrdenados;
+  const sinDuplicado = nombresOrdenados.filter(
+    (n) => n.trim().toUpperCase() !== basePrevio.toUpperCase()
+  );
+
+  if (prefijoConsolidado === 'PDE' && clasificacionPde) {
+    const autorizaciones = sinDuplicado.filter(
+      (n) =>
+        clasificacionPde[n] === 'AUTORIZACION_RIPS' ||
+        clasificacionPde[n] === 'AUTORIZACION'
+    );
+    const intermedios = sinDuplicado.filter(
+      (n) =>
+        clasificacionPde[n] !== 'AUTORIZACION_RIPS' &&
+        clasificacionPde[n] !== 'AUTORIZACION' &&
+        clasificacionPde[n] !== 'ADRES' &&
+        clasificacionPde[n] !== 'CEDULA'
+    );
+    const finales = sinDuplicado.filter(
+      (n) => clasificacionPde[n] === 'ADRES' || clasificacionPde[n] === 'CEDULA'
+    );
+    return [...autorizaciones, basePrevio, ...intermedios, ...finales];
+  }
+
+  return [basePrevio, ...sinDuplicado];
+}
+
+/**
  * Une, comprime y reemplaza en un HandleDirectorio el consolidado PDX o PDE
  */
 async function unirYGuardarEnDirHandle(
@@ -1389,7 +1430,9 @@ async function unirYGuardarEnDirHandle(
   conservarOriginales: boolean,
   tamanoHoja: TamanoHojaUnificacionPdf = 'CARTA',
   unirConExistente: boolean = false,
-  escalaGrises: boolean = false
+  escalaGrises: boolean = false,
+  clasificacionPde?: Record<string, CategoriaSoportePde>,
+  postProcesarPdfPde?: (bytesPdf: Uint8Array) => Promise<Uint8Array>
 ): Promise<string | undefined> {
   const nombresEnDir: string[] = [];
   for await (const [nombreExistente, entryExistente] of dirHandle.entries()) {
@@ -1407,36 +1450,31 @@ async function unirYGuardarEnDirHandle(
     !esSubcarpetaFc
   );
 
-  // Si ya existe un consolidado previo y el check está desactivado, conservarlo intacto sin unir
-  if (previoExistente && !unirConExistente) {
-    return undefined;
-  }
-
+  // Si ya existe un consolidado previo y unirConExistente es false, se reemplazará (elimina el anterior y genera el nuevo)
   const entradas: { nombre: string; bytes: Uint8Array }[] = [];
-  // Si ya existe y el check está activo, el existente va primero y los nuevos van de último
-  if (previoExistente && unirConExistente) {
-    const hPrev = await dirHandle.getFileHandle(previoExistente);
-    const fPrev = await hPrev.getFile();
-    const abPrev = await fPrev.arrayBuffer();
-    entradas.push({ nombre: previoExistente, bytes: new Uint8Array(abPrev) });
-  }
+  const ordenFinal = combinarOrdenConExistente(
+    tipo,
+    archivosOrdenados,
+    previoExistente && unirConExistente ? previoExistente : '',
+    clasificacionPde
+  );
 
-  for (const nom of archivosOrdenados) {
-    if (previoExistente && nom.trim().toUpperCase() === previoExistente.trim().toUpperCase()) {
-      continue;
-    }
+  for (const nom of ordenFinal) {
     const h = await dirHandle.getFileHandle(nom);
     const f = await h.getFile();
     const ab = await f.arrayBuffer();
     entradas.push({ nombre: nom, bytes: new Uint8Array(ab) });
   }
 
-  const pdfComprimido = await unirYComprimirPdfsPdx(
+  let pdfComprimido = await unirYComprimirPdfsPdx(
     entradas,
     nivelCompresion,
     tamanoHoja,
     escalaGrises
   );
+  if (tipo === 'PDE' && postProcesarPdfPde && pdfComprimido.byteLength > 64) {
+    pdfComprimido = await postProcesarPdfPde(pdfComprimido);
+  }
   if (pdfComprimido.byteLength <= 64) return undefined;
 
   const previosAEliminar: string[] = [];
@@ -1537,26 +1575,22 @@ export async function ejecutarRenombramiento(
   const debeUnirPdx =
     opciones.pdxActivo &&
     Array.isArray(item.archivosPdxOrdenados) &&
-    item.archivosPdxOrdenados.length > 0 &&
-    (!item.tienePdxGenerado || unirConExistente);
+    item.archivosPdxOrdenados.length > 0;
 
   const debeUnirPde =
     opciones.pdeActivo &&
     Array.isArray(item.archivosPdeOrdenados) &&
-    item.archivosPdeOrdenados.length > 0 &&
-    (!item.tienePdeGenerado || unirConExistente);
+    item.archivosPdeOrdenados.length > 0;
 
   const debeUnirCrc =
     Boolean(opciones.crcActivo) &&
     Array.isArray(item.archivosCrcOrdenados) &&
-    item.archivosCrcOrdenados.length > 0 &&
-    (!item.tieneCrcGenerado || unirConExistente);
+    item.archivosCrcOrdenados.length > 0;
 
   const debeUnirOpf =
     Boolean(opciones.opfActivo) &&
     Array.isArray(item.archivosOpfOrdenados) &&
-    item.archivosOpfOrdenados.length > 0 &&
-    (!item.tieneOpfGenerado || unirConExistente);
+    item.archivosOpfOrdenados.length > 0;
 
   // 1. Tauri 2 Nativo
   if (estaEnEntornoTauri()) {
@@ -1604,14 +1638,14 @@ export async function ejecutarRenombramiento(
       ): Promise<string> => {
         const basePrevio =
           unirConExistente && archivoExistentePrevio ? archivoExistentePrevio.trim() : '';
-        const nombresLectura = basePrevio
-          ? [
-              basePrevio,
-              ...nombresOrdenados.filter(
-                (n) => n.trim().toUpperCase() !== basePrevio.toUpperCase()
-              ),
-            ]
-          : nombresOrdenados;
+        const nombresLectura = combinarOrdenConExistente(
+          prefijoConsolidado,
+          nombresOrdenados,
+          basePrevio,
+          prefijoConsolidado === 'PDE'
+            ? item.validacionPdeRips?.clasificacionPorArchivo
+            : undefined
+        );
 
         const fuentesB64 = await invoke<{ nombre: string; base64: string }[]>(
           'read_pdx_sources',
@@ -1624,12 +1658,15 @@ export async function ejecutarRenombramiento(
           nombre: f.nombre,
           bytes: base64AUint8Array(f.base64),
         }));
-        const bytesUnidos = await unirYComprimirPdfsPdx(
+        let bytesUnidos = await unirYComprimirPdfsPdx(
           conBytes,
           opciones.nivelCompresion,
           opciones.tamanoHoja || 'CARTA',
           escalaGrises
         );
+        if (prefijoConsolidado === 'PDE' && opciones.postProcesarPdfPde && bytesUnidos.byteLength > 64) {
+          bytesUnidos = await opciones.postProcesarPdfPde(bytesUnidos);
+        }
         await invoke('save_merged_pdx', {
           folderPath: item.rutaCarpeta,
           consolidatedPrefix: prefijoConsolidado,
@@ -1801,7 +1838,9 @@ export async function ejecutarRenombramiento(
           opciones.conservarOriginales,
           opciones.tamanoHoja || 'CARTA',
           unirConExistente,
-          escalaGrises
+          escalaGrises,
+          item.validacionPdeRips?.clasificacionPorArchivo,
+          opciones.postProcesarPdfPde
         );
         pdeUnido = Boolean(tamanoPdeResultante);
       }
@@ -1976,14 +2015,14 @@ export async function ejecutarRenombramiento(
       ): Promise<string> => {
         const basePrevio =
           unirConExistente && archivoExistentePrevio ? archivoExistentePrevio.trim() : '';
-        const nombresLectura = basePrevio
-          ? [
-              basePrevio,
-              ...nombresOrdenados.filter(
-                (n) => n.trim().toUpperCase() !== basePrevio.toUpperCase()
-              ),
-            ]
-          : nombresOrdenados;
+        const nombresLectura = combinarOrdenConExistente(
+          prefijoConsolidado,
+          nombresOrdenados,
+          basePrevio,
+          prefijoConsolidado === 'PDE'
+            ? item.validacionPdeRips?.clasificacionPorArchivo
+            : undefined
+        );
 
         const readResp = await fetch('./__cec_fs/read-pdfs', {
           method: 'POST',
@@ -2008,12 +2047,19 @@ export async function ejecutarRenombramiento(
           bytes: base64AUint8Array(f.base64),
         }));
 
-        const pdfComprimido = await unirYComprimirPdfsPdx(
+        let pdfComprimido = await unirYComprimirPdfsPdx(
           conBytes,
           opciones.nivelCompresion,
           opciones.tamanoHoja || 'CARTA',
           escalaGrises
         );
+        if (
+          prefijoConsolidado === 'PDE' &&
+          opciones.postProcesarPdfPde &&
+          pdfComprimido.byteLength > 64
+        ) {
+          pdfComprimido = await opciones.postProcesarPdfPde(pdfComprimido);
+        }
 
         const writeResp = await fetch('./__cec_fs/write-pdx', {
           method: 'POST',
@@ -3074,4 +3120,93 @@ export async function guardarRelacionComoPdf(opciones: {
       mensaje: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/**
+ * Lee en memoria el contenido binario de archivos específicos dentro de la carpeta
+ * de una factura (compatible con Tauri, puente local Windows/.exe, File System Access API
+ * y respaldo webkitdirectory). Se usa para validar RIPS, factura y soportes ADC en PDE.
+ */
+export async function leerArchivosDeCarpeta(
+  item: ItemFactura,
+  nombresSolicitados: string[]
+): Promise<{ nombre: string; bytes: Uint8Array }[]> {
+  const unicos = Array.from(
+    new Set(nombresSolicitados.map((n) => (n || '').trim()).filter(Boolean))
+  );
+  if (unicos.length === 0) return [];
+
+  if (estaEnEntornoTauri()) {
+    const { readFile } = await import('@tauri-apps/plugin-fs');
+    const sep = item.rutaCarpeta.includes('/') ? '/' : '\\';
+    const salida: { nombre: string; bytes: Uint8Array }[] = [];
+    for (const nombre of unicos) {
+      try {
+        const bytes = await readFile(`${item.rutaCarpeta}${sep}${nombre}`);
+        salida.push({ nombre, bytes: new Uint8Array(bytes) });
+      } catch {
+        // Ignorar archivo ilegible/ausente y continuar con los demás
+      }
+    }
+    return salida;
+  }
+
+  if (await asegurarPuenteLocal()) {
+    const resp = await fetch('./__cec_fs/read-pdfs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        folderPath: item.rutaCarpeta,
+        orderedNames: unicos,
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error(`No se pudieron leer los archivos de ${item.codigoFactura}`);
+    }
+    const data = (await resp.json()) as {
+      files?: { nombre: string; base64: string }[];
+    };
+    return (data.files || []).map((f) => ({
+      nombre: f.nombre,
+      bytes: base64AUint8Array(f.base64),
+    }));
+  }
+
+  const dirHandle = subdirectoriosPorItem.get(item.id);
+  if (dirHandle) {
+    const salida: { nombre: string; bytes: Uint8Array }[] = [];
+    for (const nombre of unicos) {
+      try {
+        const fh = await dirHandle.getFileHandle(nombre);
+        const file = await fh.getFile();
+        const ab = await file.arrayBuffer();
+        salida.push({ nombre, bytes: new Uint8Array(ab) });
+      } catch {
+        // Ignorar si no existe
+      }
+    }
+    return salida;
+  }
+
+  if (archivosFallbackSeleccionados.length > 0) {
+    const rutaNorm = item.rutaCarpeta.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const salida: { nombre: string; bytes: Uint8Array }[] = [];
+    for (const nombre of unicos) {
+      const nombreLower = nombre.toLowerCase();
+      const match = archivosFallbackSeleccionados.find((f) => {
+        const rel = (f.webkitRelativePath || f.name).replace(/\\/g, '/').toLowerCase();
+        const idx = rel.lastIndexOf('/');
+        const dirRel = idx >= 0 ? rel.slice(0, idx) : '';
+        const nomRel = idx >= 0 ? rel.slice(idx + 1) : rel;
+        return nomRel === nombreLower && (!dirRel || dirRel === rutaNorm || rutaNorm.endsWith(dirRel));
+      });
+      if (match) {
+        const ab = await match.arrayBuffer();
+        salida.push({ nombre, bytes: new Uint8Array(ab) });
+      }
+    }
+    return salida;
+  }
+
+  return [];
 }

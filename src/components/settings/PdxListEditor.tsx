@@ -525,8 +525,8 @@ export const PdxListEditor = forwardRef<PdxListEditorHandle, PdxListEditorProps>
           </span>
           <span className="text-[10px] text-graphite dark:text-stone-500 block leading-snug">
             {unirConExistente
-              ? 'Activo: une agregando los PDFs nuevos de último al final del existente'
-              : 'Inactivo: si ya existe el consolidado en la carpeta, no se une'}
+              ? 'Activo: conserva el PDF existente y une los nuevos al final'
+              : 'Inactivo: reemplaza (quita) el PDF consolidado existente por los nuevos'}
           </span>
         </div>
         <button

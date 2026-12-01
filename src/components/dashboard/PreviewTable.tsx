@@ -22,10 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CategoriaSoportePde,
   ItemFactura,
   EstadoProcesamiento,
   ResumenSesion,
   FiltroEstadoTabla,
+  ValidacionPdeRips,
 } from '../../types/clinical';
 import { InteractiveFolder } from '../ui/InteractiveFolder';
 import { SlidingTabs } from '../ui/SlidingTabs';
@@ -119,6 +121,21 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
     }
   };
 
+  const etiquetaCategoriaPde = (cat?: CategoriaSoportePde): string => {
+    switch (cat) {
+      case 'AUTORIZACION_RIPS':
+        return ' [Autorización RIPS]';
+      case 'AUTORIZACION':
+        return ' [Autorización]';
+      case 'ADRES':
+        return ' [ADRES · último]';
+      case 'CEDULA':
+        return ' [Cédula / Registro Civil · último]';
+      default:
+        return '';
+    }
+  };
+
   const renderFilaConsolidado = (
     etiqueta: string,
     activo: boolean,
@@ -127,9 +144,22 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
     archivoExistente: string | undefined,
     archivosOrdenados: string[] | undefined,
     nombreObjetivo: string,
-    tamanoResultante?: string
+    tamanoResultante?: string,
+    validacionPdeRips?: ValidacionPdeRips
   ) => {
     const lista = archivosOrdenados || [];
+    const detalleOrdenPde = (n: string) =>
+      etiqueta === 'PDE' && validacionPdeRips?.ejecutada
+        ? etiquetaCategoriaPde(validacionPdeRips.clasificacionPorArchivo?.[n])
+        : '';
+    const encabezadoRips =
+      etiqueta === 'PDE' && validacionPdeRips?.ejecutada
+        ? validacionPdeRips.numAutorizacionesRips.length > 0
+          ? `RIPS numAutorizacion: ${validacionPdeRips.numAutorizacionesRips.join(', ')}${
+              validacionPdeRips.encontradaEnFactura ? ' (Factura OK)' : ' (No hallado en factura)'
+            }\n`
+          : 'Validación RIPS PDE ejecutada (sin numAutorizacion válido)\n'
+        : '';
     if (unido) {
       return (
         <div className="flex items-center gap-1.5 text-[11px]">
@@ -148,8 +178,8 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
         return (
           <div
             className="flex flex-wrap items-center gap-1.5 text-[11px]"
-            title={`Unión ${etiqueta} con PDF existente (lo nuevo se une de último):\n1. ${baseNombre} (existente)\n${lista
-              .map((n, idx) => `${idx + 2}. ${n} (de último)`)
+            title={`${encabezadoRips}Unión ${etiqueta} con PDF existente (lo nuevo se une de último):\n1. ${baseNombre} (existente)\n${lista
+              .map((n, idx) => `${idx + 2}. ${n}${detalleOrdenPde(n)} (de último)`)
               .join('\n')}`}
           >
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-alabaster dark:bg-carbon-950 border border-stonehair dark:border-carbon-800 text-graphite dark:text-stone-400">
@@ -166,13 +196,18 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
 
       return (
         <div
-          className="flex items-center gap-1.5 text-[11px]"
-          title={`Ya existe "${baseNombre}" en la carpeta y el check "Unir con PDF consolidado ya existente" está inactivo en Parámetros.`}
+          className="flex flex-wrap items-center gap-1.5 text-[11px]"
+          title={`${encabezadoRips}Reemplazará el consolidado existente "${baseNombre}" por los ${lista.length} PDF actuales:\n${lista
+            .map((n, idx) => `${idx + 1}. ${n}${detalleOrdenPde(n)}`)
+            .join('\n')}`}
         >
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-alabaster dark:bg-carbon-850 border border-stonehair dark:border-carbon-800 text-graphite dark:text-stone-400">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-700/50 text-amber-800 dark:text-amber-300">
             <Layers className="w-3 h-3 shrink-0" />
-            <span className="truncate">{baseNombre}</span>
-            <span className="text-[10px] opacity-75">· ya existe (no se une)</span>
+            <span>Reemplazar ({lista.length} PDF)</span>
+          </span>
+          <ArrowRight className="w-3 h-3 text-stone-400 shrink-0" />
+          <span className="text-forest-700 dark:text-forest-400 font-medium truncate">
+            {nombreObjetivo}
           </span>
         </div>
       );
@@ -182,8 +217,8 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
       return (
         <div
           className="flex flex-wrap items-center gap-1.5 text-[11px]"
-          title={`Orden de unión ${etiqueta}:\n${lista
-            .map((n, idx) => `${idx + 1}. ${n}`)
+          title={`${encabezadoRips}Orden de unión ${etiqueta}:\n${lista
+            .map((n, idx) => `${idx + 1}. ${n}${detalleOrdenPde(n)}`)
             .join('\n')}`}
         >
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-alabaster dark:bg-carbon-950 border border-stonehair dark:border-carbon-800 text-graphite dark:text-stone-400">
@@ -555,7 +590,8 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
                       item.archivoPdeExistente,
                       item.archivosPdeOrdenados,
                       item.nombrePdeObjetivo,
-                      item.tamanoPdeResultante
+                      item.tamanoPdeResultante,
+                      item.validacionPdeRips
                     )}
                     {renderFilaConsolidado(
                       'CRC',
@@ -622,10 +658,12 @@ export const PreviewTable: React.FC<PreviewTableProps> = ({
                           <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
                           <span className="truncate">
                             {item.novedadesAuditoria.length === 1
-                              ? `Suelto / estructura: ${item.novedadesAuditoria[0].archivo}`
-                              : `${item.novedadesAuditoria.length} archivos sueltos o sin estructura: ${item.novedadesAuditoria
+                              ? item.novedadesAuditoria[0].tipo === 'VALIDACION_PDE_RIPS'
+                                ? `PDE/RIPS: ${item.novedadesAuditoria[0].detalle}`
+                                : `Suelto / estructura: ${item.novedadesAuditoria[0].archivo}`
+                              : `${item.novedadesAuditoria.length} novedades (${item.novedadesAuditoria
                                   .map((n) => n.archivo)
-                                  .join(', ')}`}
+                                  .join(', ')})`}
                           </span>
                         </button>
                       </div>

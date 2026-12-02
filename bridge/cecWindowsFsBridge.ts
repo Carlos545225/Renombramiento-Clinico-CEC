@@ -1537,6 +1537,30 @@ try {
         return;
       }
 
+      if (url.endsWith("/__cec_fs/write-text-file") && req.method === "POST") {
+        try {
+          const body = await leerBodyJson(req);
+          const folderPath = String(body.folderPath || "").trim();
+          const fileName = path.basename(String(body.fileName || "").trim());
+          const content = String(body.content ?? "");
+          if (!folderPath || !fileName || !fs.existsSync(folderPath)) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false }));
+            return;
+          }
+          const fullPath = path.join(folderPath, fileName);
+          const tmpPath = `${fullPath}.tmp`;
+          fs.writeFileSync(tmpPath, content, "utf8");
+          fs.renameSync(tmpPath, fullPath);
+          res.statusCode = 200;
+          res.end(JSON.stringify({ ok: true }));
+        } catch (e) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: String(e) }));
+        }
+        return;
+      }
+
       if (url.endsWith("/__cec_fs/write-pdx") && req.method === "POST") {
         try {
           const body = await leerBodyJson(req);

@@ -3210,3 +3210,59 @@ export async function leerArchivosDeCarpeta(
 
   return [];
 }
+
+/**
+ * Escribe un archivo de texto UTF-8 en la carpeta de la factura (compatible con
+ * Tauri, puente local Windows/.exe y File System Access API).
+ */
+export async function escribirArchivoTextoEnCarpeta(
+  item: ItemFactura,
+  nombreArchivo: string,
+  contenidoUtf8: string
+): Promise<boolean> {
+  const limpio = (nombreArchivo || '').trim();
+  if (!limpio) return false;
+
+  if (estaEnEntornoTauri()) {
+    try {
+      const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+      const sep = item.rutaCarpeta.includes('/') ? '/' : '\\';
+      await writeTextFile(`${item.rutaCarpeta}${sep}${limpio}`, contenidoUtf8);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (await asegurarPuenteLocal()) {
+    try {
+      const resp = await fetch('./__cec_fs/write-text-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          folderPath: item.rutaCarpeta,
+          fileName: limpio,
+          content: contenidoUtf8,
+        }),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  const dirHandle = subdirectoriosPorItem.get(item.id);
+  if (dirHandle) {
+    try {
+      const fh = await dirHandle.getFileHandle(limpio, { create: true });
+      const writer = await fh.createWritable();
+      await writer.write(contenidoUtf8);
+      await writer.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}

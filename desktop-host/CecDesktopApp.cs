@@ -28,8 +28,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Carlos Eduardo Correa Baloco")]
 [assembly: AssemblyProduct("Renombramiento Clínico CEC")]
 [assembly: AssemblyCopyright("Copyright © Carlos Eduardo Correa Baloco")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
 
 namespace CecDesktopHost
 {
@@ -98,7 +98,7 @@ namespace CecDesktopHost
 
     internal static class Program
     {
-        public const string AppVersion = "1.1.1";
+        public const string AppVersion = "1.1.2";
         public const string GithubRepoSlug = "Carlos545225/Renombramiento-Clinico-CEC";
         public static volatile bool JustUpdated = false;
         private static string RuntimeBinDir;
@@ -1209,6 +1209,26 @@ namespace CecDesktopHost
                         { "ok", true },
                         { "files", names }
                     });
+                    return;
+                }
+
+                if (url.EndsWith("/__cec_fs/write-text-file") && method == "POST")
+                {
+                    var body = ParseJsonBody(bodyBytes);
+                    string folderPath = GetStr(body, "folderPath").Trim();
+                    string fileName = Path.GetFileName(GetStr(body, "fileName").Trim());
+                    string content = GetStr(body, "content", "");
+                    if (string.IsNullOrEmpty(folderPath) || string.IsNullOrEmpty(fileName) || !Directory.Exists(folderPath))
+                    {
+                        WriteJson(ns, 400, new Dictionary<string, object> { { "ok", false } });
+                        return;
+                    }
+                    string fullPath = Path.Combine(folderPath, fileName);
+                    string tmpPath = fullPath + ".tmp";
+                    File.WriteAllText(tmpPath, content, new UTF8Encoding(false));
+                    if (File.Exists(fullPath)) File.Delete(fullPath);
+                    File.Move(tmpPath, fullPath);
+                    WriteJson(ns, 200, new Dictionary<string, object> { { "ok", true } });
                     return;
                 }
 

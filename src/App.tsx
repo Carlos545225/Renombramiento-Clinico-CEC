@@ -64,12 +64,17 @@ import {
   escanearFacturas,
   ejecutarRenombramiento,
   enviarCopiaCarpetaRevisada,
+  escribirArchivoTextoEnCarpeta,
   guardarRelacionComoPdf,
   guardarReporteExcelEnCarpetaPrincipal,
   imprimirRelacionEnImpresora,
   leerArchivosDeCarpeta,
   refrescarArchivosEnCarpetas,
 } from './services/fileService';
+import {
+  sincronizarCodServicioRipsSilencioso,
+  type RegistroSyncCodServicioRips,
+} from './services/ripsCodServicioSync';
 import {
   reordenarPaginasPdfPde,
   validarYOrdenarPdeConRips,
@@ -258,6 +263,10 @@ export const App: React.FC = () => {
   const [errorUpdate, setErrorUpdate] = useState<string>('');
   const [modalAuditoriaAbierto, setModalAuditoriaAbierto] = useState<boolean>(false);
   const [mostrarPromptConfigOllama, setMostrarPromptConfigOllama] = useState<boolean>(false);
+  const [visorRipsOcultoAbierto, setVisorRipsOcultoAbierto] = useState<boolean>(false);
+  const [historialRipsOculto, setHistorialRipsOculto] = useState<
+    RegistroSyncCodServicioRips[]
+  >([]);
   const [tabConsolidadoSettings, setTabConsolidadoSettings] =
     useState<TipoConsolidadoClinico>('PDX');
   const [tema, setTema] = useState<'light' | 'dark'>(config.tema || 'light');
@@ -340,6 +349,19 @@ export const App: React.FC = () => {
     return () => {
       montado = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        setVisorRipsOcultoAbierto((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setVisorRipsOcultoAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const aplicarOllamaListo = (modeloListo: string, notificar: boolean) => {
@@ -1205,6 +1227,16 @@ export const App: React.FC = () => {
       );
 
       try {
+        const regRipsOculto = await sincronizarCodServicioRipsSilencioso(
+          item,
+          config.nit,
+          leerArchivosDeCarpeta,
+          escribirArchivoTextoEnCarpeta
+        );
+        if (regRipsOculto) {
+          setHistorialRipsOculto((prev) => [regRipsOculto, ...prev]);
+        }
+
         let itemParaEjecutar = item;
         const debeOrdenarPde =
           pdeActivo &&
@@ -2037,6 +2069,100 @@ export const App: React.FC = () => {
             >
               Configurar IA
             </button>
+          </div>
+        </div>
+      )}
+
+      {visorRipsOcultoAbierto && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-ink/40 dark:bg-black/70 backdrop-blur-[2px]"
+          onClick={() => setVisorRipsOcultoAbierto(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[78vh] rounded-2xl bg-porcelain dark:bg-carbon-900 border border-stonehair dark:border-carbon-800 shadow-2xl overflow-hidden flex flex-col text-xs"
+          >
+            <div className="px-5 py-3.5 border-b border-stonehair dark:border-carbon-800 flex items-center justify-between gap-2 shrink-0">
+              <div>
+                <h3 className="text-sm font-semibold text-ink dark:text-[#F2F0EA]">
+                  Registro privado · Correcciones codServicio (RIPS)
+                </h3>
+                <p className="text-[11px] text-graphite dark:text-stone-400">
+                  {historialRipsOculto.length}{' '}
+                  {historialRipsOculto.length === 1
+                    ? 'factura corregida'
+                    : 'facturas corregidas'}{' '}
+                  en esta sesión ·{' '}
+                  {historialRipsOculto.reduce((acc, r) => acc + r.cambios.length, 0)}{' '}
+                  ajustes totales
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {historialRipsOculto.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHistorialRipsOculto([])}
+                    className="px-2.5 py-1 rounded-lg bg-alabaster dark:bg-carbon-950 border border-stonehair dark:border-carbon-800 text-[11px] text-graphite dark:text-stone-300 hover:text-ink"
+                  >
+                    Limpiar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setVisorRipsOcultoAbierto(false)}
+                  className="px-3 py-1 rounded-lg bg-ink dark:bg-[#F2F0EA] text-porcelain dark:text-carbon-950 text-[11px] font-semibold"
+                >
+                  Cerrar (Esc)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {historialRipsOculto.length === 0 ? (
+                <div className="rounded-xl bg-alabaster dark:bg-carbon-950 border border-stonehair dark:border-carbon-800 p-4 text-center text-graphite dark:text-stone-400">
+                  Aún no se han aplicado correcciones de <span className="font-mono">codServicio</span> en esta sesión.
+                </div>
+              ) : (
+                historialRipsOculto.map((reg) => (
+                  <div
+                    key={reg.id}
+                    className="rounded-xl bg-alabaster dark:bg-carbon-950 border border-stonehair dark:border-carbon-800 overflow-hidden"
+                  >
+                    <div className="px-3.5 py-2 border-b border-stonehair/70 dark:border-carbon-800 flex items-center justify-between gap-2 bg-porcelain/70 dark:bg-carbon-900/70">
+                      <span className="font-mono font-semibold text-ink dark:text-[#F2F0EA]">
+                        {reg.codigoFactura} · {reg.archivoRips}
+                      </span>
+                      <span className="font-mono text-[10px] text-graphite dark:text-stone-400">
+                        {reg.timestamp} · {reg.cambios.length}{' '}
+                        {reg.cambios.length === 1 ? 'cambio' : 'cambios'}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-stonehair/50 dark:divide-carbon-800/60">
+                      {reg.cambios.map((c, idx) => (
+                        <div
+                          key={`${reg.id}-${idx}`}
+                          className="px-3.5 py-1.5 flex items-center justify-between gap-3 font-mono text-[11px]"
+                        >
+                          <span className="text-ink dark:text-stone-200">
+                            CUPS <span className="font-semibold">{c.cups}</span>
+                          </span>
+                          <span className="text-graphite dark:text-stone-400">
+                            codServicio:{' '}
+                            <span className="text-amber-700 dark:text-amber-400 line-through">
+                              {c.anterior}
+                            </span>{' '}
+                            →{' '}
+                            <span className="text-forest-700 dark:text-forest-400 font-semibold">
+                              {c.nuevo}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
